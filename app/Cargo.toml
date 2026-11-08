@@ -1,0 +1,30 @@
+[package]
+name = "moneyrebuilt"
+description = "Personal finance manager — an open-source rebuild able to read Money (.mny) files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.95"
+
+[lib]
+name = "moneyrebuilt"
+path = "src/lib.rs"
+
+[[bin]]
+name = "moneyrebuilt"
+path = "src/main.rs"
+
+[dependencies]
+mny-jet.workspace = true
+mny-model.workspace = true
+chrono.workspace = true
+eframe = { version = "0.37", features = ["persistence"] }
+egui_extras = "0.37"
+egui_plot = "0.38"
+rfd = "0.17"
+serde = { version = "1", features = ["derive"] }
+png = "0.18"
+sys-locale = "0.3"
+
+[dev-dependencies]
+egui_kittest = { version = "0.37", features = ["eframe", "wgpu", "snapshot"] }

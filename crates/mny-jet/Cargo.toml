@@ -1,0 +1,15 @@
+[package]
+name = "mny-jet"
+description = "Read-only reader for Jet 4 / MSISAM database files (the .mny storage format)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+md-5 = "0.10"
+
+[[bin]]
+name = "mny-dump"
+path = "src/bin/mny-dump.rs"

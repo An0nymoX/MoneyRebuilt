@@ -1,0 +1,10 @@
+/target
+# Never commit personal finance data
+*.mny
+*.mbf
+*.mnyrb
+*.mrb
+*.mrb.tmp
+* backups/
+# Local tool settings
+/.claude/

@@ -1,0 +1,360 @@
+//! Editing operations: invariants of transfers, splits, schedules, budgets,
+//! categories, payees, investments, and the native file format.
+
+use mny_model::edit::EditError;
+use mny_model::report::{AccountFilter, Period, budget_report};
+use mny_model::{
+    AccountInput, AccountKind, Amount, Book, Frequency, InvestAction, LineInput, NaiveDate, ScheduleEnd, ScheduleInput, Status, Target, TradeInput,
+    TxnInput, store,
+};
+
+fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
+}
+fn eur(x: i64) -> Amount {
+    Amount::from_units(x)
+}
+
+/// A French book with a checking account (1 000 €) and savings (500 €).
+fn setup() -> (Book, i32, i32) {
+    let mut b = Book::new_empty(0x040C);
+    let mut a = AccountInput::new("Compte courant", AccountKind::Bank);
+    a.opening_balance = eur(1_000);
+    let checking = b.add_account(&a).unwrap();
+    let mut s = AccountInput::new("Livret A", AccountKind::Bank);
+    s.opening_balance = eur(500);
+    let savings = b.add_account(&s).unwrap();
+    (b, checking, savings)
+}
+
+fn cat(b: &Book, path: &str) -> i32 {
+    b.category_by_path(path).unwrap_or_else(|| panic!("category {path}"))
+}
+
+#[test]
+fn simple_transaction_and_payee_creation() {
+    let (mut b, chk, _) = setup();
+    let mut t = TxnInput::new(chk, d(2026, 1, 5), eur(-42));
+    t.payee = "Carrefour".into();
+    t.target = Target::Category(cat(&b, "Alimentation : Courses"));
+    let id = b.add_transaction(&t).unwrap();
+    assert_eq!(b.balance(chk), eur(958));
+    assert_eq!(b.payee_name(b.txn(id).unwrap().payee), "Carrefour");
+    // Same payee, different case: reused, not duplicated.
+    t.payee = "carrefour".into();
+    b.add_transaction(&t).unwrap();
+    assert_eq!(b.payees.len(), 1);
+    assert_eq!(b.balance(chk), eur(916));
+}
+
+#[test]
+fn transfer_legs_stay_in_sync() {
+    let (mut b, chk, sav) = setup();
+    let mut t = TxnInput::new(chk, d(2026, 1, 10), eur(-200));
+    t.target = Target::Transfer(sav);
+    let id = b.add_transaction(&t).unwrap();
+    let leg = b.txn(id).unwrap().peer.unwrap();
+    assert_eq!(b.txn(leg).unwrap().peer, Some(id));
+    assert_eq!((b.balance(chk), b.balance(sav)), (eur(800), eur(700)));
+
+    // Edit the amount from the savings side: both legs follow, ids kept.
+    b.set_status(leg, Status::Reconciled).unwrap();
+    let mut from_savings = b.input_for(leg).unwrap();
+    assert_eq!(from_savings.account, sav);
+    from_savings.amount = eur(250);
+    b.update_transaction(leg, &from_savings).unwrap();
+    assert_eq!((b.balance(chk), b.balance(sav)), (eur(750), eur(750)));
+    assert_eq!(b.txn(leg).unwrap().status, Status::Reconciled, "status of the edited leg is kept");
+    assert!(b.txn(id).is_some(), "the other leg keeps its id");
+
+    // Deleting from either side removes both legs.
+    b.delete_transaction(id).unwrap();
+    assert!(b.transactions.is_empty());
+    assert_eq!((b.balance(chk), b.balance(sav)), (eur(1_000), eur(500)));
+}
+
+#[test]
+fn retargeting_a_transfer_moves_the_other_leg() {
+    let (mut b, chk, sav) = setup();
+    let third = b.add_account(&AccountInput::new("Compte joint", AccountKind::Bank)).unwrap();
+    let mut t = TxnInput::new(chk, d(2026, 2, 1), eur(-100));
+    t.target = Target::Transfer(sav);
+    let id = b.add_transaction(&t).unwrap();
+    t.target = Target::Transfer(third);
+    b.update_transaction(id, &t).unwrap();
+    assert_eq!(b.balance(sav), eur(500));
+    assert_eq!(b.balance(third), eur(100));
+    assert_eq!(b.transactions.len(), 2);
+    // And back to a plain category: the leg disappears.
+    t.target = Target::Category(cat(&b, "Divers"));
+    b.update_transaction(id, &t).unwrap();
+    assert_eq!(b.transactions.len(), 1);
+    assert_eq!(b.balance(third), Amount::ZERO);
+}
+
+#[test]
+fn split_with_a_transfer_line() {
+    let (mut b, chk, sav) = setup();
+    let mut t = TxnInput::new(chk, d(2026, 3, 3), Amount::ZERO);
+    t.payee = "Banque".into();
+    t.lines = vec![
+        LineInput { target: Target::Transfer(sav), amount: eur(-300), memo: "capital".into() },
+        LineInput { target: Target::Category(cat(&b, "Frais bancaires : Intérêts payés")), amount: eur(-20), memo: String::new() },
+    ];
+    let id = b.add_transaction(&t).unwrap();
+    let p = b.txn(id).unwrap();
+    assert_eq!(p.amount, eur(-320), "parent total = sum of lines");
+    let leg = p.splits[0].peer.unwrap();
+    assert_eq!(b.txn(leg).unwrap().peer, Some(id));
+    assert_eq!(b.editable_root(leg), Some(id), "the leg is edited through its parent");
+    assert_eq!((b.balance(chk), b.balance(sav)), (eur(680), eur(800)));
+    // Interest counts as spending; the transfer line does not.
+    let lines = mny_model::report::category_lines(b.txn(id).unwrap());
+    assert_eq!(lines.len(), 1);
+    // Deleting through the leg removes the whole payment.
+    b.delete_transaction(leg).unwrap();
+    assert!(b.transactions.is_empty());
+}
+
+#[test]
+fn cross_currency_transfer_needs_rate_or_amount() {
+    let (mut b, chk, _) = setup();
+    let mut usd = AccountInput::new("US account", AccountKind::Bank);
+    usd.currency = Some(2);
+    let us = b.add_account(&usd).unwrap();
+    let mut t = TxnInput::new(chk, d(2026, 1, 1), eur(-100));
+    t.target = Target::Transfer(us);
+    assert!(matches!(b.add_transaction(&t), Err(EditError::Invalid(_))));
+    t.transfer_amount = Some(Amount::from_units(108));
+    b.add_transaction(&t).unwrap();
+    assert_eq!(b.balance(us), Amount::from_units(108));
+    b.rates.insert((1, 2), (d(2026, 1, 1), 1.10));
+    t.transfer_amount = None;
+    b.add_transaction(&t).unwrap();
+    assert_eq!(b.balance(us), Amount::from_units(218));
+}
+
+#[test]
+fn failed_edit_restores_the_transaction() {
+    let (mut b, chk, sav) = setup();
+    let mut t = TxnInput::new(chk, d(2026, 1, 10), eur(-50));
+    t.target = Target::Transfer(sav);
+    let id = b.add_transaction(&t).unwrap();
+    let before = b.transactions.len();
+    t.target = Target::Transfer(chk); // invalid: same account
+    assert!(b.update_transaction(id, &t).is_err());
+    assert_eq!(b.transactions.len(), before);
+    assert_eq!(b.balance(sav), eur(550));
+}
+
+#[test]
+fn autocomplete_from_last_payee_transaction() {
+    let (mut b, chk, _) = setup();
+    let mut t = TxnInput::new(chk, d(2026, 1, 5), eur(-61));
+    t.payee = "EDF".into();
+    t.target = Target::Category(cat(&b, "Factures : Électricité"));
+    b.add_transaction(&t).unwrap();
+    let guess = b.last_for_payee("edf", chk).unwrap();
+    assert_eq!(guess.amount, eur(-61));
+    assert_eq!(guess.target, Target::Category(cat(&b, "Factures : Électricité")));
+}
+
+#[test]
+fn accounts_lifecycle() {
+    let (mut b, chk, _) = setup();
+    assert!(b.add_account(&AccountInput::new("compte COURANT", AccountKind::Bank)).is_err(), "unique names");
+    // An investment account comes with its cash account.
+    let pea = b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
+    let cash = b.investment_cash(pea).unwrap();
+    assert_eq!(b.account(cash).unwrap().name, "PEA (Liquidités)");
+    assert_eq!(b.cash_owner(cash), Some(pea));
+    // An account with transactions can be closed, not deleted.
+    b.add_transaction(&TxnInput::new(chk, d(2026, 1, 1), eur(-1))).unwrap();
+    assert!(b.delete_account(chk).is_err());
+    b.set_account_closed(chk, true).unwrap();
+    assert!(b.account(chk).unwrap().closed);
+    b.delete_account(pea).unwrap();
+    assert!(b.account(cash).is_none(), "the cash account goes with it");
+    // Renaming keeps the opening balance editable.
+    let mut edit = AccountInput::from_account(b.account(chk).unwrap());
+    edit.name = "Compte principal".into();
+    edit.opening_balance = eur(2_000);
+    b.update_account(chk, &edit).unwrap();
+    assert_eq!(b.balance(chk), eur(1_999));
+}
+
+#[test]
+fn categories_add_move_delete() {
+    let (mut b, chk, _) = setup();
+    let food = cat(&b, "Alimentation");
+    let bakery = b.add_category(food, "Boulangerie").unwrap();
+    assert_eq!(b.category_path(bakery), "Alimentation : Boulangerie");
+    assert!(b.add_category(food, "boulangerie").is_err(), "no duplicate siblings");
+    let mut t = TxnInput::new(chk, d(2026, 1, 2), eur(-3));
+    t.target = Target::Category(bakery);
+    let id = b.add_transaction(&t).unwrap();
+    // Move under another parent: levels follow.
+    let leisure = cat(&b, "Loisirs");
+    b.move_category(bakery, leisure).unwrap();
+    assert_eq!(b.category_path(bakery), "Loisirs : Boulangerie");
+    assert!(b.move_category(leisure, bakery).is_err(), "no cycles");
+    // Delete with reassignment.
+    b.delete_category(bakery, Some(food)).unwrap();
+    assert_eq!(b.txn(id).unwrap().category, Some(food));
+    assert!(b.category(bakery).is_none());
+}
+
+#[test]
+fn payees_rename_merge_delete() {
+    let (mut b, chk, _) = setup();
+    for p in ["Lidl", "LIDL France", "Aldi"] {
+        let mut t = TxnInput::new(chk, d(2026, 1, 2), eur(-10));
+        t.payee = p.into();
+        b.add_transaction(&t).unwrap();
+    }
+    let id = |b: &Book, n: &str| b.payees.iter().find(|p| p.name == n).unwrap().id;
+    assert!(b.rename_payee(id(&b, "LIDL France"), "lidl").is_err());
+    b.merge_payees(id(&b, "LIDL France"), id(&b, "Lidl")).unwrap();
+    assert_eq!(b.payees.len(), 2);
+    assert_eq!(b.transactions.iter().filter(|t| b.payee_name(t.payee) == "Lidl").count(), 2);
+    b.delete_payee(id(&b, "Aldi")).unwrap();
+    assert_eq!(b.transactions.iter().filter(|t| t.payee.is_none()).count(), 1);
+}
+
+#[test]
+fn bills_record_skip_and_finish() {
+    let (mut b, chk, sav) = setup();
+    let mut t = TxnInput::new(chk, d(2026, 1, 5), eur(-650));
+    t.payee = "Propriétaire".into();
+    t.target = Target::Category(cat(&b, "Logement : Loyer"));
+    let input = ScheduleInput { txn: t, frequency: Frequency::MONTHLY, start: d(2026, 1, 5), end: ScheduleEnd::AfterCount(3) };
+    let id = b.add_scheduled(&input).unwrap();
+    let s = |b: &Book| b.scheduled.iter().find(|s| s.id == id).unwrap().clone();
+    assert_eq!(s(&b).next_date, Some(d(2026, 1, 5)));
+    // Record the first occurrence with an edited amount.
+    let mut occ = b.next_occurrence_input(id).unwrap();
+    occ.amount = eur(-655);
+    b.record_occurrence(id, &occ).unwrap();
+    assert_eq!(b.balance(chk), eur(345));
+    assert_eq!(s(&b).next_date, Some(d(2026, 2, 5)));
+    b.skip_occurrence(id).unwrap();
+    assert_eq!(s(&b).next_date, Some(d(2026, 3, 5)));
+    b.record_occurrence(id, &b.next_occurrence_input(id).unwrap()).unwrap();
+    assert!(s(&b).finished, "three occurrences done");
+    assert!(b.skip_occurrence(id).is_err());
+    // A transfer bill records both legs.
+    let mut tr = TxnInput::new(chk, d(2026, 1, 26), eur(-100));
+    tr.target = Target::Transfer(sav);
+    let sid = b.add_scheduled(&ScheduleInput { txn: tr, frequency: Frequency::MONTHLY, start: d(2026, 1, 26), end: ScheduleEnd::Never }).unwrap();
+    b.record_occurrence(sid, &b.next_occurrence_input(sid).unwrap()).unwrap();
+    assert_eq!(b.balance(sav), eur(600));
+    // Round trip through the form.
+    let back = b.schedule_input(id).unwrap();
+    assert_eq!(back.end, ScheduleEnd::AfterCount(3));
+    b.delete_scheduled(id).unwrap();
+    assert_eq!(b.scheduled.len(), 1);
+}
+
+#[test]
+fn budget_editing_with_bills() {
+    let (mut b, chk, _) = setup();
+    let bid = b.add_budget("Mon budget", None).unwrap();
+    let groceries = cat(&b, "Alimentation : Courses");
+    let rent = cat(&b, "Logement : Loyer");
+    b.set_budget_item(bid, groceries, eur(100), Frequency::WEEKLY).unwrap();
+    b.set_budget_item(bid, rent, Amount::ZERO, Frequency::MONTHLY).unwrap();
+    let mut t = TxnInput::new(chk, d(2026, 1, 5), eur(-650));
+    t.target = Target::Category(rent);
+    b.add_scheduled(&ScheduleInput { txn: t, frequency: Frequency::MONTHLY, start: d(2026, 1, 5), end: ScheduleEnd::Never }).unwrap();
+    let budget = b.budgets.iter().find(|x| x.id == bid).unwrap();
+    assert_eq!(budget.items[0].amount_per_period, eur(-100), "expense items are stored negative");
+    let r = budget_report(&b, budget, Period::month(2026, 3), &AccountFilter::default());
+    let line = |l: &str| r.lines.iter().find(|x| x.label == l).unwrap().budgeted;
+    assert_eq!(line("Alimentation : Courses"), Amount(4_333_333));
+    assert_eq!(line("Logement : Loyer"), eur(650));
+    b.remove_budget_item(bid, groceries).unwrap();
+    assert_eq!(b.budgets[0].items.len(), 1);
+}
+
+#[test]
+fn investments_trades_and_prices() {
+    let (mut b, chk, _) = setup();
+    let pea = b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
+    let cash = b.investment_cash(pea).unwrap();
+    let mut fund = TxnInput::new(chk, d(2026, 1, 2), eur(-1_000));
+    fund.target = Target::Transfer(cash);
+    b.add_transaction(&fund).unwrap();
+    let sec = b.add_security("Air Liquide", "ai").unwrap();
+    let buy = TradeInput {
+        account: pea,
+        date: d(2026, 1, 3),
+        security: sec,
+        action: InvestAction::Buy,
+        quantity: 5.0,
+        price: 150.0,
+        commission: eur(2),
+        amount: None,
+        category: None,
+        memo: String::new(),
+    };
+    let id = b.add_trade(&buy).unwrap();
+    assert_eq!(b.balance(cash), eur(248));
+    b.set_price(sec, d(2026, 2, 1), 160.0).unwrap();
+    assert_eq!(b.account_value(pea), eur(800 + 248));
+    // Edit the trade: 4 shares instead of 5.
+    let mut edit = b.trade_input(id).unwrap();
+    edit.quantity = 4.0;
+    b.update_trade(id, &edit).unwrap();
+    assert_eq!(b.balance(cash), eur(398));
+    // Dividend: cash in, shares unchanged.
+    b.add_trade(&TradeInput {
+        action: InvestAction::Dividend,
+        quantity: 0.0,
+        price: 0.0,
+        commission: Amount::ZERO,
+        amount: Some(eur(12)),
+        category: b.category_by_path("Placements : Dividendes"),
+        ..buy.clone()
+    })
+    .unwrap();
+    assert_eq!(b.balance(cash), eur(410));
+    assert!((b.holdings(pea)[0].quantity - 4.0).abs() < 1e-9);
+    // Sell everything.
+    b.add_trade(&TradeInput { action: InvestAction::Sell, quantity: 4.0, price: 170.0, ..buy.clone() }).unwrap();
+    assert!(b.holdings(pea).is_empty());
+    assert_eq!(b.balance(cash), eur(410 + 680 - 2));
+    // Deleting a trade from the cash side removes both legs.
+    b.delete_transaction(b.txn(id).unwrap().peer.unwrap()).unwrap();
+    assert!(b.txn(id).is_none());
+}
+
+#[test]
+fn native_file_round_trip_plain_and_encrypted() {
+    let (mut b, chk, sav) = setup();
+    let mut t = TxnInput::new(chk, d(2026, 1, 10), eur(-200));
+    t.target = Target::Transfer(sav);
+    b.add_transaction(&t).unwrap();
+    let dir = std::env::temp_dir().join(format!("mrb-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let plain = dir.join("plain.mrb");
+    store::save(&b, &plain, None).unwrap();
+    assert!(!store::is_encrypted(&plain).unwrap());
+    let back = store::load(&plain, None).unwrap();
+    assert_eq!(back.balance(chk), b.balance(chk));
+    assert_eq!(back.transactions.len(), 2);
+    assert_eq!(back.txn(back.transactions[0].peer.unwrap()).unwrap().peer, Some(back.transactions[0].id));
+
+    let secret = dir.join("secret.mrb");
+    store::save(&b, &secret, Some("hunter2")).unwrap();
+    assert!(store::is_encrypted(&secret).unwrap());
+    assert!(matches!(store::load(&secret, None), Err(store::StoreError::PasswordRequired)));
+    assert!(matches!(store::load(&secret, Some("wrong")), Err(store::StoreError::BadPassword)));
+    assert_eq!(store::load(&secret, Some("hunter2")).unwrap().balance(sav), eur(700));
+
+    // New ids continue after a reload.
+    let mut again = store::load(&plain, None).unwrap();
+    let id = again.add_transaction(&TxnInput::new(chk, d(2026, 2, 1), eur(-1))).unwrap();
+    assert!(b.transactions.iter().all(|t| t.id != id));
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -1,0 +1,18 @@
+[package]
+name = "mny-fixture"
+description = "Generates large, deterministic Money (.mny) test files with known expected results"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mny-jet.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+mny-model.workspace = true
+
+[[bin]]
+name = "mny-fixture"
+path = "src/main.rs"

@@ -1,0 +1,2 @@
+# Byte tables included with include_bytes!: never convert line endings.
+*.bin binary
