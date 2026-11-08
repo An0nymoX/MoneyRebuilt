@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod bills;
 pub mod budget;
+pub mod forecast;
 pub mod home;
 pub mod import;
 pub mod inspector;
@@ -24,6 +25,7 @@ pub enum Nav {
     Accounts,
     Register(AccountId),
     Bills,
+    Forecast,
     Budget,
     Reports,
     Categories,
@@ -40,6 +42,7 @@ pub struct State {
     pub budget: budget::BudgetState,
     pub accounts: accounts::AccountsState,
     pub bills: bills::BillsState,
+    pub forecast: forecast::ForecastState,
     pub lists: lists::ListsState,
     pub securities: securities::SecuritiesState,
     pub inspector: inspector::InspectorState,
@@ -52,6 +55,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, nav: Nav, state: &mut State) -> Option<A
         Nav::Accounts => accounts::show(ui, doc, &mut state.accounts),
         Nav::Register(id) => register::show(ui, doc, id, &mut state.register),
         Nav::Bills => bills::show(ui, doc, &mut state.bills),
+        Nav::Forecast => forecast::show(ui, doc, &mut state.forecast),
         Nav::Budget => budget::show(ui, doc, &mut state.budget),
         Nav::Reports => reports::show(ui, doc, &mut state.reports),
         Nav::Categories => lists::categories(ui, doc, &mut state.lists),

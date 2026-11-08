@@ -15,6 +15,7 @@ mod amount;
 mod defaults;
 pub mod edit;
 pub mod exchange;
+pub mod forecast;
 mod load;
 pub mod mnysave;
 pub mod report;
@@ -354,6 +355,32 @@ pub struct Scheduled {
 impl Scheduled {
     pub fn remaining(&self) -> Option<i32> {
         self.max_count.map(|m| (m - self.next_index).max(0))
+    }
+
+    /// The occurrences not yet recorded, up to `to`: (index, date), the
+    /// first one being the next due (possibly overdue).
+    pub fn unpaid_until(&self, to: NaiveDate) -> Vec<(i32, NaiveDate)> {
+        let Some(start) = self.start else { return Vec::new() };
+        if self.finished {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut n = self.next_index.max(0);
+        while out.len() < 10_000 {
+            if self.max_count.is_some_and(|m| n >= m) {
+                break;
+            }
+            let Some(d) = self.frequency.occurrence(start, n) else { break };
+            if d > to || self.end_date.is_some_and(|e| d > e) {
+                break;
+            }
+            out.push((n, d));
+            if self.frequency.code == 0 {
+                break; // once
+            }
+            n += 1;
+        }
+        out
     }
 
     /// Every occurrence of the series dated within `[from, to]`, whether

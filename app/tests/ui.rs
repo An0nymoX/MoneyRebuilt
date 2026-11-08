@@ -318,6 +318,42 @@ fn bills_record_and_skip() {
 }
 
 #[test]
+fn cash_flow_forecast_warns_before_an_overdraft() {
+    let dir = temp_dir("forecast");
+    let mut b = two_accounts();
+    let chk = b.accounts[0].id;
+    let today = chrono::Local::now().date_naive();
+    let mut tax = TxnInput::new(chk, today + chrono::Duration::days(10), Amount::from_units(-1200));
+    tax.payee = "Impôts".into();
+    b.add_scheduled(&mny_model::ScheduleInput {
+        txn: tax.clone(),
+        frequency: mny_model::Frequency::MONTHLY,
+        start: tax.date,
+        end: mny_model::ScheduleEnd::AfterCount(1),
+    })
+    .unwrap();
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Forecast");
+    shot(&mut h, "forecast");
+    assert!(h.query_by_label("Cash-flow forecast").is_some());
+    assert!(h.query_by_label_contains("The balance goes below zero on").is_some(), "overdraft warning");
+    assert!(h.query_by_label("Impôts").is_some(), "the bill is listed");
+    // A longer horizon still shows it; the savings account alone has nothing.
+    click(&mut h, "Horizon");
+    click(&mut h, "12 months");
+    assert!(h.query_by_label("Impôts").is_some());
+    // The combo, not the sidebar item of the same name.
+    h.get_by_role_and_label(Role::ComboBox, "Accounts").click();
+    h.run();
+    // The popup entry (the sidebar lists the account too).
+    h.get_all_by_label("Livret A").rfind(|n| !matches!(n.accesskit_node().role(), Role::Label | Role::TextRun)).unwrap().click();
+    h.run();
+    assert!(h.query_by_label("Nothing is scheduled in this period.").is_some());
+    assert!(h.query_by_label_contains("The balance goes below zero on").is_none());
+}
+
+#[test]
 fn budget_plan_and_categories() {
     let dir = temp_dir("budget");
     let path = save(&two_accounts(), &dir);

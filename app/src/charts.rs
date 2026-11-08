@@ -111,3 +111,72 @@ pub fn balance_line(ui: &mut Ui, id: &str, points: &[(chrono::NaiveDate, f64)], 
 pub fn amount(v: f64) -> mny_model::Amount {
     mny_model::Amount((v * mny_model::Amount::SCALE as f64).round() as i64)
 }
+
+/// Projected balance as a step line over days, with the zero line. The x
+/// axis counts days from the first point; marks fall on the 1st of each
+/// month (and on Mondays when the period is short).
+pub fn forecast(ui: &mut Ui, id: &str, daily: &[(chrono::NaiveDate, mny_model::Amount)], end: chrono::NaiveDate, fmt: &Fmt, sym: &str, height: f32) {
+    use chrono::{Datelike, Duration, NaiveDate};
+    let p = pal(ui);
+    let Some(&(start, opening)) = daily.first() else { return };
+    let x = move |d: NaiveDate| (d - start).num_days() as f64;
+    let day = move |v: f64| start + Duration::days(v.round() as i64);
+    // A step line: each change happens at the start of its day.
+    let mut pts = vec![[0.0, opening.to_f64()]];
+    let mut last = opening.to_f64();
+    for &(d, b) in &daily[1..] {
+        pts.push([x(d), last]);
+        last = b.to_f64();
+        pts.push([x(d), last]);
+    }
+    pts.push([x(end), last]);
+    let weekly = x(end) <= 70.0;
+    let spacer = move |input: egui_plot::GridInput| {
+        let (lo, hi) = input.bounds;
+        let mut marks = Vec::new();
+        let mut d = day(lo.ceil());
+        while x(d) <= hi {
+            if d.day() == 1 {
+                marks.push(egui_plot::GridMark { value: x(d), step_size: 30.0 });
+            } else if weekly && d.weekday() == chrono::Weekday::Mon {
+                marks.push(egui_plot::GridMark { value: x(d), step_size: 7.0 });
+            }
+            d += Duration::days(1);
+        }
+        marks
+    };
+    let (f1, f2, f3) = (fmt.clone(), fmt.clone(), fmt.clone());
+    let s = sym.to_string();
+    base_plot(id, height)
+        .x_grid_spacer(spacer)
+        .x_axis_formatter(move |mark, _| {
+            let d = day(mark.value);
+            if d.day() == 1 && d.month() == 1 {
+                crate::trf!("{} {}", f1.month(1), d.year())
+            } else if d.day() == 1 {
+                f1.month(d.month()).to_string()
+            } else {
+                d.day().to_string()
+            }
+        })
+        .y_axis_formatter(move |mark, _| f2.compact(mark.value))
+        .label_formatter(move |pos| {
+            let pt = match pos {
+                egui_plot::HoverPosition::NearDataPoint { position, .. } => *position,
+                egui_plot::HoverPosition::Elsewhere { .. } => return None,
+            };
+            Some(format!("{}\n{}", f3.date(day(pt.x)), f3.money(amount(pt.y), &s)))
+        })
+        .include_y(0.0)
+        .show(ui, |pu| {
+            pu.hline(egui_plot::HLine::new("0", 0.0).color(p.negative.gamma_multiply(0.6)).width(1.0));
+            pu.line(
+                Line::new(crate::i18n::t("Projected balance"), PlotPoints::new(pts))
+                    .color(p.accent)
+                    .width(2.2)
+                    .allow_band(false)
+                    .fill(0.0)
+                    .fill_alpha(0.10),
+            );
+        });
+}

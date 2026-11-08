@@ -45,6 +45,10 @@ it into a MoneyRebuilt file (`.mrb`), or start a new file.
 * **Bills & deposits:** create and edit series (Money's frequencies, end
   after N payments or on a date), record the next occurrence (adjusting it if
   needed) or skip it.
+* **Cash-flow forecast:** the projected balance of the everyday accounts (or
+  one of them) over 1–12 months from bills, deposits, transfers and entries
+  already dated in the future; overdue bills count today. Shows the lowest
+  point and warns before the balance goes below zero.
 * **Budgets** computed like Money's budget summary (scheduled bills included,
   income − spending "remaining"), with a plan editor (amount and frequency
   per category), several budgets, copy/rename/delete.

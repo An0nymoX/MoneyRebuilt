@@ -495,6 +495,7 @@ impl MoneyApp {
             (Nav::Home, "🏠", crate::i18n::t("Overview")),
             (Nav::Accounts, "💳", crate::i18n::t("Accounts")),
             (Nav::Bills, "📅", crate::i18n::t("Bills & deposits")),
+            (Nav::Forecast, "🧭", crate::i18n::t("Forecast")),
             (Nav::Budget, "🎯", crate::i18n::t("Budget")),
             (Nav::Reports, "📊", crate::i18n::t("Reports")),
             (Nav::Categories, "🗂", crate::i18n::t("Categories")),
@@ -583,7 +584,7 @@ impl MoneyApp {
 
 const BAD_PASSWORD: &str = "Incorrect password — please try again.";
 
-/// Developer aid: `MR_NAV=register:2` (or accounts, bills, budget, reports,
+/// Developer aid: `MR_NAV=register:2` (or accounts, bills, forecast, budget, reports,
 /// categories, payees, securities) selects the initial screen after a file loads.
 fn parse_nav(s: &str) -> Option<Nav> {
     let (name, arg) = s.split_once(':').map_or((s, None), |(a, b)| (a, Some(b)));
@@ -592,6 +593,7 @@ fn parse_nav(s: &str) -> Option<Nav> {
         "accounts" => Nav::Accounts,
         "register" => Nav::Register(arg?.parse().ok()?),
         "bills" => Nav::Bills,
+        "forecast" => Nav::Forecast,
         "budget" => Nav::Budget,
         "reports" => Nav::Reports,
         "categories" => Nav::Categories,
