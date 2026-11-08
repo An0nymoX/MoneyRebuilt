@@ -1057,6 +1057,7 @@ fn write_tables(
                 ("iinstNextUnpaid", Value::Long(paid[id])),
                 ("dtMax", bl.end_date.map_or(never.clone(), |e| Value::DateTime(ole(e)))),
                 ("cInstMax", Value::Long(bl.max_count.unwrap_or(-1))),
+                ("cDaysAutoEnter", Value::Long(-1)),
                 ("hbillHead", Value::Long(*id)),
                 ("iinst", Value::Long(0)),
                 ("lHtrn", Value::Long(templates[id])),

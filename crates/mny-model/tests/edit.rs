@@ -227,7 +227,7 @@ fn bills_record_skip_and_finish() {
     let mut t = TxnInput::new(chk, d(2026, 1, 5), eur(-650));
     t.payee = "Propriétaire".into();
     t.target = Target::Category(cat(&b, "Logement : Loyer"));
-    let input = ScheduleInput { txn: t, frequency: Frequency::MONTHLY, start: d(2026, 1, 5), end: ScheduleEnd::AfterCount(3) };
+    let input = ScheduleInput { txn: t, frequency: Frequency::MONTHLY, start: d(2026, 1, 5), end: ScheduleEnd::AfterCount(3), auto_enter: None };
     let id = b.add_scheduled(&input).unwrap();
     let s = |b: &Book| b.scheduled.iter().find(|s| s.id == id).unwrap().clone();
     assert_eq!(s(&b).next_date, Some(d(2026, 1, 5)));
@@ -245,7 +245,9 @@ fn bills_record_skip_and_finish() {
     // A transfer bill records both legs.
     let mut tr = TxnInput::new(chk, d(2026, 1, 26), eur(-100));
     tr.target = Target::Transfer(sav);
-    let sid = b.add_scheduled(&ScheduleInput { txn: tr, frequency: Frequency::MONTHLY, start: d(2026, 1, 26), end: ScheduleEnd::Never }).unwrap();
+    let sid = b
+        .add_scheduled(&ScheduleInput { txn: tr, frequency: Frequency::MONTHLY, start: d(2026, 1, 26), end: ScheduleEnd::Never, auto_enter: None })
+        .unwrap();
     b.record_occurrence(sid, &b.next_occurrence_input(sid).unwrap()).unwrap();
     assert_eq!(b.balance(sav), eur(600));
     // Round trip through the form.
@@ -265,7 +267,8 @@ fn budget_editing_with_bills() {
     b.set_budget_item(bid, rent, Amount::ZERO, Frequency::MONTHLY).unwrap();
     let mut t = TxnInput::new(chk, d(2026, 1, 5), eur(-650));
     t.target = Target::Category(rent);
-    b.add_scheduled(&ScheduleInput { txn: t, frequency: Frequency::MONTHLY, start: d(2026, 1, 5), end: ScheduleEnd::Never }).unwrap();
+    b.add_scheduled(&ScheduleInput { txn: t, frequency: Frequency::MONTHLY, start: d(2026, 1, 5), end: ScheduleEnd::Never, auto_enter: None })
+        .unwrap();
     let budget = b.budgets.iter().find(|x| x.id == bid).unwrap();
     assert_eq!(budget.items[0].amount_per_period, eur(-100), "expense items are stored negative");
     let r = budget_report(&b, budget, Period::month(2026, 3), &AccountFilter::default());

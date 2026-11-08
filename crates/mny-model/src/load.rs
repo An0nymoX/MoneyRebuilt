@@ -335,6 +335,7 @@ fn load_transactions(db: &Database, book: &mut Book) -> Result<(), LoadError> {
                 max_count,
                 status: int(r.get("st"), 0),
                 finished,
+                auto_enter: r.get("cDaysAutoEnter").as_i32().and_then(|n| u32::try_from(n).ok()),
             })
         })
         .collect();

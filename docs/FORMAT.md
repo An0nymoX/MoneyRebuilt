@@ -152,6 +152,7 @@ right-aligned number (`"0        6389"`) · `act` investment action
 | `dtMax` | last allowed date, `2200-12-31` = no end | observed |
 | `lHtrn` | template transaction in `TRN` | observed |
 | `hbillHead`, `iinst` | series head / instance number (equal to `hbill`, 0 in the sample) | observed |
+| `cDaysAutoEnter` | record each occurrence automatically this many days before it is due; `-1` = by hand (sample: six `-1`, three `0`, one `3`) | confirmed (bill dialog: "À saisir automatiquement dans le Livre de comptes … jour(s) avant la date d'échéance", obres.dll) |
 
 Occurrence *n* = `dt` advanced by *n* periods; for the sample's 36-payment
 car loan, occurrence #35 from `dt` equals the stored `dtMax` exactly.

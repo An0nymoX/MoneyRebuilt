@@ -44,7 +44,10 @@ it into a MoneyRebuilt file (`.mrb`), or start a new file.
   the account's cash; securities list with price history and price updates.
 * **Bills & deposits:** create and edit series (Money's frequencies, end
   after N payments or on a date), record the next occurrence (adjusting it if
-  needed) or skip it.
+  needed) or skip it. Series can be entered automatically N days before they
+  are due (Money's setting, read from and written to `.mny` files); when a
+  file opens, **reminders** list what is overdue or due soon, each recorded or
+  skipped in one click.
 * **Cash-flow forecast:** the projected balance of the everyday accounts (or
   one of them) over 1–12 months from bills, deposits, transfers and entries
   already dated in the future; overdue bills count today. Shows the lowest

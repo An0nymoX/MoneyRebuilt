@@ -9,6 +9,7 @@ pub mod import;
 pub mod inspector;
 pub mod lists;
 pub mod register;
+pub mod reminders;
 pub mod reports;
 pub mod securities;
 pub mod txn_form;

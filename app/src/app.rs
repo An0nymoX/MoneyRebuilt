@@ -26,11 +26,14 @@ struct Settings {
     new_lcid: i32,
     /// Interface language; `None` follows the system.
     lang: Option<crate::i18n::Lang>,
+    /// Show bill reminders when a file opens, looking this many days ahead.
+    remind: bool,
+    remind_days: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { dark: true, recent: Vec::new(), new_lcid: 0x040C, lang: None }
+        Settings { dark: true, recent: Vec::new(), new_lcid: 0x040C, lang: None, remind: true, remind_days: 7 }
     }
 }
 
@@ -97,6 +100,8 @@ pub enum Action {
     NewAccount,
     /// Ask before writing into the open Money file.
     EditMoney,
+    /// Show the bill reminders.
+    Reminders,
 }
 
 pub struct MoneyApp {
@@ -107,6 +112,7 @@ pub struct MoneyApp {
     set_password: Option<SetPassword>,
     new_file: bool,
     edit_money: bool,
+    reminders: bool,
     error: Option<String>,
     toast: Option<(String, Instant)>,
     state: views::State,
@@ -177,6 +183,7 @@ impl MoneyApp {
             set_password: None,
             new_file: false,
             edit_money: false,
+            reminders: false,
             error: None,
             toast: None,
             state: views::State::default(),
@@ -246,6 +253,9 @@ impl MoneyApp {
             self.state.budget.set_budget(id);
         }
         self.remember(&path);
+        self.auto_enter();
+        self.reminders =
+            self.settings.remind && self.doc.as_ref().is_some_and(|d| !d.stale && !views::reminders::due(d, self.settings.remind_days).is_empty());
     }
 
     fn remember(&mut self, path: &Path) {
@@ -348,6 +358,7 @@ impl MoneyApp {
             Action::NewFile => self.new_file = true,
             Action::Convert => self.convert(),
             Action::EditMoney => self.edit_money = true,
+            Action::Reminders => self.reminders = true,
             Action::SaveAs => self.save_as(),
             Action::SetPassword => self.set_password = Some(SetPassword::default()),
             Action::Close => {
@@ -723,6 +734,7 @@ impl eframe::App for MoneyApp {
         self.set_password_modal(&ctx);
         self.new_file_modal(&ctx);
         self.edit_money_modal(&ctx);
+        self.reminders_modal(&ctx, &mut actions);
         self.show_toast(&ctx);
 
         for a in actions {
@@ -914,6 +926,36 @@ impl MoneyApp {
         }
     }
 
+    /// Records the bills set to be entered automatically whose day has come.
+    fn auto_enter(&mut self) {
+        let Some(doc) = &mut self.doc else { return };
+        let today = doc.as_of;
+        let pending = doc.book.scheduled.iter().any(|s| s.auto_enter.is_some_and(|n| s.due_by(today + chrono::Duration::days(i64::from(n)))));
+        if !doc.editable || !pending {
+            return;
+        }
+        match doc.apply(crate::i18n::t("automatic bill entries"), |b| b.auto_enter_due(today).map(|v| Outcome::Id(v.len() as i32))) {
+            Ok(Outcome::Id(1)) => self.toast(crate::i18n::t("1 scheduled transaction was entered automatically.")),
+            Ok(Outcome::Id(n)) => self.toast(crate::trf!("{} scheduled transactions were entered automatically.", n)),
+            Ok(_) => {}
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn reminders_modal(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        if !self.reminders {
+            return;
+        }
+        let Some(doc) = &mut self.doc else {
+            self.reminders = false;
+            return;
+        };
+        let settings = views::reminders::Settings { enabled: &mut self.settings.remind, days: &mut self.settings.remind_days };
+        let (open, action) = views::reminders::dialog(ctx, doc, settings);
+        self.reminders = open;
+        actions.extend(action);
+    }
+
     fn edit_money_modal(&mut self, ctx: &egui::Context) {
         if !self.edit_money {
             return;
@@ -945,6 +987,7 @@ impl MoneyApp {
                 Ok(()) => {
                     let backup = doc.backup.as_ref().and_then(|b| b.parent()).map(|d| d.display().to_string()).unwrap_or_default();
                     self.toast(crate::trf!("Editing the Money file. Backup saved in {backup}."));
+                    self.auto_enter();
                 }
                 Err(e) => self.error = Some(e),
             }

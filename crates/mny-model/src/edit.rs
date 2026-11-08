@@ -719,6 +719,7 @@ impl Book {
             max_count: None,
             status: 3,
             finished: false,
+            auto_enter: input.auto_enter,
         };
         input.end.apply(&mut s);
         s.refresh();
@@ -745,6 +746,7 @@ impl Book {
         s.template = group.remove(0);
         s.frequency = input.frequency;
         s.start = Some(input.start);
+        s.auto_enter = input.auto_enter;
         s.end_date = None;
         s.max_count = None;
         input.end.apply(s);
@@ -796,6 +798,28 @@ impl Book {
         Ok(())
     }
 
+    /// Records every occurrence of the automatic series whose day has come
+    /// (`auto_enter` days before it is due), as Money does when it starts.
+    /// Overdue occurrences are recorded too, each at its own due date.
+    /// Returns the transactions created, in order.
+    pub fn auto_enter_due(&mut self, today: NaiveDate) -> EditResult<Vec<TxnId>> {
+        let mut created = Vec::new();
+        let ids: Vec<i32> = self.scheduled.iter().filter(|s| s.auto_enter.is_some() && !s.finished).map(|s| s.id).collect();
+        for id in ids {
+            // A bound in case of a daily series left alone for years.
+            for _ in 0..2000 {
+                let s = &self.scheduled[self.schedule_index(id)?];
+                let (Some(days), Some(next)) = (s.auto_enter, s.next_date) else { break };
+                if s.finished || next - chrono::Duration::days(i64::from(days)) > today {
+                    break;
+                }
+                let input = self.next_occurrence_input(id)?;
+                created.push(self.record_occurrence(id, &input)?);
+            }
+        }
+        Ok(created)
+    }
+
     /// The form that recreates a series.
     pub fn schedule_input(&self, id: i32) -> EditResult<ScheduleInput> {
         let s = &self.scheduled[self.schedule_index(id)?];
@@ -808,6 +832,7 @@ impl Book {
                 (None, Some(d)) => ScheduleEnd::OnDate(d),
                 _ => ScheduleEnd::Never,
             },
+            auto_enter: s.auto_enter,
         })
     }
 
@@ -1142,6 +1167,8 @@ pub struct ScheduleInput {
     pub frequency: Frequency,
     pub start: NaiveDate,
     pub end: ScheduleEnd,
+    /// Record each occurrence automatically this many days before it is due.
+    pub auto_enter: Option<u32>,
 }
 
 impl ScheduleInput {
@@ -1153,6 +1180,9 @@ impl ScheduleInput {
             if d < self.start {
                 return invalid("the end date is before the first date");
             }
+        }
+        if self.auto_enter.is_some_and(|n| n > 365) {
+            return invalid("enter it automatically at most 365 days in advance");
         }
         Ok(())
     }

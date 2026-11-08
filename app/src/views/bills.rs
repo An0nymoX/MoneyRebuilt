@@ -60,6 +60,9 @@ struct SeriesDialog {
     end: EndKind,
     count: String,
     until: NaiveDate,
+    /// Record each occurrence automatically, this many days ahead.
+    auto: bool,
+    auto_days: u32,
     error: Option<String>,
     confirm_delete: bool,
 }
@@ -76,6 +79,8 @@ impl SeriesDialog {
             end: EndKind::Never,
             count: String::new(),
             until: start + Duration::days(365),
+            auto: false,
+            auto_days: 0,
             error: None,
             confirm_delete: false,
         })
@@ -98,6 +103,8 @@ impl SeriesDialog {
             end,
             count,
             until,
+            auto: input.auto_enter.is_some(),
+            auto_days: input.auto_enter.unwrap_or(0),
             error: None,
             confirm_delete: false,
         })
@@ -113,7 +120,7 @@ impl SeriesDialog {
             ),
             EndKind::On => ScheduleEnd::OnDate(self.until),
         };
-        Ok(ScheduleInput { txn, frequency: self.frequency, start: self.start, end })
+        Ok(ScheduleInput { txn, frequency: self.frequency, start: self.start, end, auto_enter: self.auto.then_some(self.auto_days) })
     }
 }
 
@@ -161,6 +168,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut BillsState) -> Option<Action> {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if forms::primary(ui, crate::i18n::t("+ New bill or deposit")).clicked() {
                                 cmd = Some(Cmd::New);
+                            }
+                            if ui.button(crate::i18n::t("🔔 Reminders")).on_hover_text(crate::i18n::t("What is overdue or due soon")).clicked() {
+                                action = Some(Action::Reminders);
                             }
                         });
                     }
@@ -262,7 +272,15 @@ fn table(ui: &mut Ui, doc: &Doc, id: &str, rows: &[&Scheduled], active: bool, ac
                 *action = Some(Action::Nav(Nav::Register(t.account)));
             }
             ui.label(crate::i18n::tr_dyn(&book.category_label(t)));
-            ui.label(weak(ui, frequency_label(s.frequency)));
+            match s.auto_enter {
+                Some(n) => {
+                    ui.label(weak(ui, crate::trf!("{} · automatic", frequency_label(s.frequency))))
+                        .on_hover_text(crate::trf!("Entered in the register automatically {} day(s) before it is due", n));
+                }
+                None => {
+                    ui.label(weak(ui, frequency_label(s.frequency)));
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(money_rich(p, fmt, t.amount, doc.sym(t.account))));
             let progress = match (s.max_count, s.end_date) {
                 (Some(m), _) => crate::trf!("{} of {m} paid", s.next_index.min(m)),
@@ -338,11 +356,20 @@ fn series_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut BillsState) -> Opt
                     ui.radio_value(&mut d.end, EndKind::After, crate::i18n::t("After"));
                     if d.end == EndKind::After {
                         ui.add(egui::TextEdit::singleline(&mut d.count).desired_width(40.0)).accessible_name(crate::i18n::t("Number of payments"));
-                        ui.label("payments");
+                        ui.label(crate::i18n::t("payments"));
                     }
                     ui.radio_value(&mut d.end, EndKind::On, crate::i18n::t("On"));
                     if d.end == EndKind::On {
                         forms::date_edit(ui, "series_until", crate::i18n::t("End date"), &mut d.until, fmt);
+                    }
+                });
+                ui.end_row();
+                ui.label(weak(ui, crate::i18n::t("Recording")));
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut d.auto, crate::i18n::t("Enter automatically in the register"));
+                    if d.auto {
+                        ui.add(egui::DragValue::new(&mut d.auto_days).range(0..=60)).accessible_name(crate::i18n::t("Days before the due date"));
+                        ui.label(crate::i18n::t("day(s) before the due date"));
                     }
                 });
                 ui.end_row();

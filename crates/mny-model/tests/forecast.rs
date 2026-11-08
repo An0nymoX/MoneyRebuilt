@@ -11,7 +11,7 @@ fn bill(book: &mut Book, account: i32, start: NaiveDate, units: i64, payee: &str
     let mut t = TxnInput::new(account, start, Amount::from_units(units));
     t.payee = payee.into();
     t.target = target;
-    book.add_scheduled(&ScheduleInput { txn: t, frequency: Frequency::MONTHLY, start, end }).unwrap();
+    book.add_scheduled(&ScheduleInput { txn: t, frequency: Frequency::MONTHLY, start, end, auto_enter: None }).unwrap();
 }
 
 /// Checking 1 000 €, savings 0; today = 2026-11-08.

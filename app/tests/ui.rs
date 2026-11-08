@@ -296,10 +296,14 @@ fn bills_record_and_skip() {
         frequency: mny_model::Frequency::MONTHLY,
         start: today,
         end: mny_model::ScheduleEnd::Never,
+        auto_enter: None,
     })
     .unwrap();
     let path = save(&b, &dir);
     let mut h = harness(&path);
+    // The bill is due today: the reminders open first.
+    assert!(h.query_by_label("🔔 Bills due").is_some());
+    click(&mut h, "Close");
     click(&mut h, "Bills & deposits");
     shot(&mut h, "bills");
     click(&mut h, "✔ Pay");
@@ -330,6 +334,7 @@ fn cash_flow_forecast_warns_before_an_overdraft() {
         frequency: mny_model::Frequency::MONTHLY,
         start: tax.date,
         end: mny_model::ScheduleEnd::AfterCount(1),
+        auto_enter: None,
     })
     .unwrap();
     let path = save(&b, &dir);
@@ -351,6 +356,56 @@ fn cash_flow_forecast_warns_before_an_overdraft() {
     h.run();
     assert!(h.query_by_label("Nothing is scheduled in this period.").is_some());
     assert!(h.query_by_label_contains("The balance goes below zero on").is_none());
+}
+
+#[test]
+fn reminders_and_automatic_entries_when_a_file_opens() {
+    let dir = temp_dir("reminders");
+    let mut b = two_accounts();
+    let chk = b.accounts[0].id;
+    let today = chrono::Local::now().date_naive();
+    let add = |b: &mut Book, payee: &str, units: i64, start: chrono::NaiveDate, auto_enter: Option<u32>| {
+        let mut t = TxnInput::new(chk, start, Amount::from_units(units));
+        t.payee = payee.into();
+        b.add_scheduled(&mny_model::ScheduleInput {
+            txn: t,
+            frequency: mny_model::Frequency::MONTHLY,
+            start,
+            end: mny_model::ScheduleEnd::Never,
+            auto_enter,
+        })
+        .unwrap();
+    };
+    // Salary entered automatically on the day: two occurrences have passed.
+    add(&mut b, "Salaire", 1500, today - chrono::Duration::days(40), Some(0));
+    // Rent due in two days, paid by hand.
+    add(&mut b, "Loyer", -650, today + chrono::Duration::days(2), None);
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    shot(&mut h, "reminders");
+    {
+        let b = book(&h);
+        assert_eq!(b.transactions.len(), 2, "salaries entered automatically");
+        assert_eq!(b.balance(chk), Amount::from_units(1000 + 3000));
+    }
+    assert!(h.query_by_label("🔔 Bills due").is_some(), "reminders shown");
+    // Only the rent is due (the next salary is not).
+    assert_eq!(h.get_all_by_label("✔ Pay").count(), 1);
+    assert!(h.query_by_label("✔ Receive").is_none());
+    click(&mut h, "✔ Pay");
+    {
+        let b = book(&h);
+        assert_eq!(b.transactions.len(), 3);
+        assert!(b.transactions.iter().any(|t| t.date == today + chrono::Duration::days(2) && t.amount == Amount::from_units(-650)));
+    }
+    assert!(h.query_by_label("Nothing is due. You're up to date.").is_some());
+    click(&mut h, "Close");
+    assert!(h.query_by_label("🔔 Bills due").is_none());
+    // The bills screen shows the setting and reopens the reminders.
+    click(&mut h, "Bills & deposits");
+    assert!(h.query_by_label_contains("· automatic").is_some());
+    click(&mut h, "🔔 Reminders");
+    assert!(h.query_by_label("🔔 Bills due").is_some());
 }
 
 #[test]

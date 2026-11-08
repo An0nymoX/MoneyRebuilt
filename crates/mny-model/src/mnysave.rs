@@ -1038,6 +1038,10 @@ fn write_bills(t: &mut Tables, book: &Book) {
             put_date(tb, &mut row, "dtMax", Some(s.end_date.unwrap_or_else(never)));
         }
         put_int(tb, &mut row, "st", s.status);
+        // -1 (or anything negative): recorded by hand.
+        if tb.get(&row, "cDaysAutoEnter").as_i32().and_then(|n| u32::try_from(n).ok()) != s.auto_enter {
+            put_int(tb, &mut row, "cDaysAutoEnter", s.auto_enter.map_or(-1, |n| n as i32));
+        }
         if let Some(o) = &original {
             touch(tb, o, &mut row);
         }

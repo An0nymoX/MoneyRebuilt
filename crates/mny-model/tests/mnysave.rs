@@ -99,7 +99,14 @@ fn edits_are_written_and_read_back() {
     let mut rent = TxnInput::new(chk, d(2004, 10, 1), Amount::from_units(-500));
     rent.payee = "Agence".into();
     rent.target = Target::Category(food);
-    book.add_scheduled(&ScheduleInput { txn: rent, frequency: Frequency::MONTHLY, start: d(2004, 10, 1), end: ScheduleEnd::AfterCount(12) }).unwrap();
+    book.add_scheduled(&ScheduleInput {
+        txn: rent,
+        frequency: Frequency::MONTHLY,
+        start: d(2004, 10, 1),
+        end: ScheduleEnd::AfterCount(12),
+        auto_enter: None,
+    })
+    .unwrap();
     let budget = book.default_budget().unwrap().id;
     book.set_budget_item(budget, bakery, Amount::from_units(60), Frequency::MONTHLY).unwrap();
     let sec = book.securities[0].id;

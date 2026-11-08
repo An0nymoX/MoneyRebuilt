@@ -350,11 +350,20 @@ pub struct Scheduled {
     /// Raw `BILL.st`.
     pub status: i32,
     pub finished: bool,
+    /// Recorded automatically this many days before each due date
+    /// (`BILL.cDaysAutoEnter`; -1 there when recorded by hand).
+    #[serde(default)]
+    pub auto_enter: Option<u32>,
 }
 
 impl Scheduled {
     pub fn remaining(&self) -> Option<i32> {
         self.max_count.map(|m| (m - self.next_index).max(0))
+    }
+
+    /// Whether the next occurrence is due by `day` (overdue included).
+    pub fn due_by(&self, day: NaiveDate) -> bool {
+        !self.finished && self.next_date.is_some_and(|d| d <= day)
     }
 
     /// The occurrences not yet recorded, up to `to`: (index, date), the
