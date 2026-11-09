@@ -352,7 +352,9 @@ domain model as JSON — `{"format":"moneyrebuilt","version":1,"saved":…,"book
 or, when protected, `MRBENC01` + 16-byte salt + 12-byte nonce + that JSON
 encrypted with AES-256-GCM under an Argon2id key. Saves are atomic
 (temporary file, then rename) and each opening keeps a dated copy in
-`<name> backups/` (the last 10).
+`<name> backups/` (the last 10). When the password is set, changed or
+removed, the backups the old key opens are rewritten with the new one;
+backups sealed with an even older password are left as they are.
 
 ## 6. Not yet covered
 * Older (pre-CryptoAPI, `flags & 6 == 0`) MSISAM encryption used by early

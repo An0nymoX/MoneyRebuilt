@@ -221,11 +221,15 @@ impl MoneyApp {
     /// Loads a file; password errors are returned as `Err(None)`.
     fn load(&mut self, path: &Path, kind: FileKind, password: Option<&str>) -> Result<(), String> {
         let doc = match kind {
-            FileKind::Money => Doc::open_money(path, password).map_err(|e| match e {
-                LoadError::Jet(mny_jet::Error::BadPassword | mny_jet::Error::PasswordRequired) => BAD_PASSWORD.to_string(),
-                LoadError::Jet(j) => describe(&j),
-                other => other.to_string(),
-            })?,
+            FileKind::Money => {
+                let mut doc = Doc::open_money(path, password).map_err(|e| match e {
+                    LoadError::Jet(mny_jet::Error::BadPassword | mny_jet::Error::PasswordRequired) => BAD_PASSWORD.to_string(),
+                    LoadError::Jet(j) => describe(&j),
+                    other => other.to_string(),
+                })?;
+                doc.keep_money_key(password)?;
+                doc
+            }
             FileKind::Native => Doc::open_native(path, password).map_err(|e| match e {
                 StoreError::BadPassword | StoreError::PasswordRequired => BAD_PASSWORD.to_string(),
                 other => other.to_string(),
@@ -308,13 +312,17 @@ impl MoneyApp {
             self.error = Some(crate::i18n::t("Choose a .mrb name: the Money file itself is never overwritten.").into());
             return;
         }
-        let book = doc.book.clone();
         let nav = self.nav;
-        match Doc::create(&target, book) {
+        match doc.convert_to(&target) {
             Ok(new_doc) => {
+                let protected = new_doc.is_protected();
                 self.set_doc(new_doc);
                 self.nav = nav;
-                self.toast(crate::i18n::t("Converted. Changes are now saved automatically to this file."));
+                self.toast(if protected {
+                    crate::i18n::t("Converted, protected by the Money file's password. Changes are now saved automatically to this file.")
+                } else {
+                    crate::i18n::t("Converted. Changes are now saved automatically to this file.")
+                });
             }
             Err(e) => self.error = Some(crate::trf!("Could not create {}: {e}", target.display())),
         }
@@ -324,7 +332,7 @@ impl MoneyApp {
         let Some(target) = self.save_dialog(crate::i18n::t("Create a new MoneyRebuilt file"), &format!("My finances.{}", store::EXTENSION)) else {
             return;
         };
-        match Doc::create(&target, Book::new_empty(lcid)) {
+        match Doc::create(&target, Book::new_empty(lcid), None) {
             Ok(doc) => {
                 self.set_doc(doc);
                 self.nav = Nav::Accounts;

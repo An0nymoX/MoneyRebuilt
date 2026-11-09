@@ -80,6 +80,8 @@ Starts with a set of everyday categories in the chosen language, and its currenc
 Language and region => Langue et région
 Choose location… => Choisir l'emplacement…
 Converted. Changes are now saved automatically to this file. => Converti. Les modifications sont désormais enregistrées automatiquement dans ce fichier.
+Converted, protected by the Money file's password. Changes are now saved automatically to this file. => Converti, protégé par le mot de passe du fichier Money. Les modifications sont désormais enregistrées automatiquement dans ce fichier.
+Saved, but the backups could not all be updated: {} => Enregistré, mais les sauvegardes n'ont pas toutes pu être mises à jour : {}
 Saved. You are now working on the copy. => Enregistré. Vous travaillez maintenant sur la copie.
 Could not read {}: {} => Impossible de lire {} : {}
 Could not open {}: {} => Impossible d'ouvrir {} : {}

@@ -23,7 +23,10 @@ it into a MoneyRebuilt file (`.mrb`), or start a new file.
   `.mrb`; *New file* starts one with everyday categories (French or English)
   and a default currency. Changes are saved automatically, the file is
   backed up (10 copies) each time it is opened, and it can be protected with
-  a password (AES-256-GCM, Argon2id key). Undo/redo with Ctrl+Z / Ctrl+Y.
+  a password (AES-256-GCM, Argon2id key). Converting a password-protected
+  Money file gives a `.mrb` protected by the same password, and setting or
+  changing a password re-encrypts the backups too. Undo/redo with Ctrl+Z /
+  Ctrl+Y.
 * **Overview:** net worth, cash, investments and debts; 12-month cash flow;
   spending breakdown; upcoming bills; net worth over time.
 * **Registers:** every account with running balance, splits, transfers,

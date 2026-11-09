@@ -60,6 +60,7 @@ fn derive_key(password: &str, salt: &[u8]) -> Result<[u8; 32], StoreError> {
 /// An encryption key derived from a password, with its salt. Keeping it
 /// (instead of the password) lets every save re-encrypt without re-running
 /// the deliberately slow key derivation; each save uses a fresh nonce.
+#[derive(Clone)]
 pub struct Sealer {
     salt: [u8; 16],
     key: [u8; 32],
@@ -83,6 +84,16 @@ impl Sealer {
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&ct);
         Ok(out)
+    }
+
+    /// Decrypts `data` if it was sealed with this key (same salt).
+    fn unseal(&self, data: &[u8]) -> Option<Vec<u8>> {
+        let rest = data.strip_prefix(MAGIC)?;
+        if rest.len() < 16 + 12 + 16 || rest[..16] != self.salt {
+            return None;
+        }
+        let (nonce, ct) = rest[16..].split_at(12);
+        Aes256Gcm::new_from_slice(&self.key).ok()?.decrypt(Nonce::from_slice(nonce), ct).ok()
     }
 }
 
@@ -197,7 +208,7 @@ pub fn load(path: &Path, password: Option<&str>) -> Result<Book, StoreError> {
 /// recent `keep` copies. Returns the backup's path.
 pub fn backup(path: &Path, keep: usize) -> std::io::Result<PathBuf> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "book".into());
-    let dir = path.with_file_name(format!("{stem} backups"));
+    let dir = backup_dir(path);
     std::fs::create_dir_all(&dir)?;
     let stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S");
     // Same extension as the file (.mrb, or .mny for Money files).
@@ -212,4 +223,40 @@ pub fn backup(path: &Path, keep: usize) -> std::io::Result<PathBuf> {
         std::fs::remove_file(old).ok();
     }
     Ok(target)
+}
+
+/// The folder [`backup`] writes into: "<name> backups" next to the file.
+pub fn backup_dir(path: &Path) -> PathBuf {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "book".into());
+    path.with_file_name(format!("{stem} backups"))
+}
+
+/// After the password of `path` changed from `old` to `new` (`None`: no
+/// password), rewrites its backups to match, so that no earlier copy stays
+/// readable without the new password. Backups sealed with yet another
+/// password cannot be opened and are left as they are. Returns how many
+/// backups were rewritten.
+pub fn reseal_backups(path: &Path, old: Option<&Sealer>, new: Option<&Sealer>) -> Result<usize, StoreError> {
+    let Ok(entries) = std::fs::read_dir(backup_dir(path)) else { return Ok(0) };
+    let mut rewritten = 0;
+    for file in entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| *x == *EXTENSION)) {
+        let data = std::fs::read(&file)?;
+        let plain = if data.starts_with(MAGIC) {
+            match old.and_then(|s| s.unseal(&data)) {
+                Some(plain) => plain,
+                None => continue,
+            }
+        } else if new.is_some() && data.first() == Some(&b'{') {
+            data
+        } else {
+            continue;
+        };
+        let out = match new {
+            Some(s) => s.seal(&plain)?,
+            None => plain,
+        };
+        write_atomic(&file, &out)?;
+        rewritten += 1;
+    }
+    Ok(rewritten)
 }

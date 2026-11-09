@@ -86,6 +86,16 @@ impl Doc {
         Ok(Doc::with_book(path, book, Some(db), false, t0.elapsed().as_secs_f64() * 1000.0))
     }
 
+    /// For a Money file opened with a password: keeps a key derived from it
+    /// (not the password itself), so that a conversion stays protected by
+    /// the same password.
+    pub fn keep_money_key(&mut self, password: Option<&str>) -> Result<(), String> {
+        if let Some(pw) = password.filter(|p| !p.is_empty()) {
+            self.sealer = Some(Sealer::new(pw).map_err(|e| e.to_string())?);
+        }
+        Ok(())
+    }
+
     /// Opens a MoneyRebuilt file for editing, after backing it up.
     pub fn open_native(path: &Path, password: Option<&str>) -> Result<Doc, StoreError> {
         let t0 = Instant::now();
@@ -97,10 +107,18 @@ impl Doc {
         Ok(doc)
     }
 
-    /// Creates a new MoneyRebuilt file.
-    pub fn create(path: &Path, book: Book) -> Result<Doc, StoreError> {
-        store::save(&book, path, None)?;
-        Ok(Doc::with_book(path, book, None, true, 0.0))
+    /// Creates a new MoneyRebuilt file, encrypted when `sealer` is given.
+    pub fn create(path: &Path, book: Book, sealer: Option<Sealer>) -> Result<Doc, StoreError> {
+        store::save_sealed(&book, path, sealer.as_ref())?;
+        let mut doc = Doc::with_book(path, book, None, true, 0.0);
+        doc.sealer = sealer;
+        Ok(doc)
+    }
+
+    /// Writes this book as a new MoneyRebuilt file. A file opened with a
+    /// password gives a file protected by the same password.
+    pub fn convert_to(&self, path: &Path) -> Result<Doc, StoreError> {
+        Doc::create(path, self.book.clone(), self.sealer.clone())
     }
 
     pub fn is_money(&self) -> bool {
@@ -271,9 +289,12 @@ impl Doc {
             None => None,
         };
         store::save_sealed(&self.book, &self.path, sealer.as_ref()).map_err(|e| e.to_string())?;
+        // The backups follow, so that no earlier copy stays readable
+        // without the new password.
+        let backups = store::reseal_backups(&self.path, self.sealer.as_ref(), sealer.as_ref());
         self.sealer = sealer;
         self.save_due = None;
-        Ok(())
+        backups.map(|_| ()).map_err(|e| crate::trf!("Saved, but the backups could not all be updated: {e}"))
     }
 }
 
@@ -288,5 +309,59 @@ fn capitalize(s: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mrb-doc-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn converting_keeps_the_money_password() {
+        let dir = temp_dir("convert");
+        // A Money file opened with a password, and one opened without.
+        let mut protected = Doc::with_book(&dir.join("locked.mny"), Book::new_empty(0x040C), None, false, 0.0);
+        protected.keep_money_key(Some("secret")).unwrap();
+        let mut open = Doc::with_book(&dir.join("open.mny"), Book::new_empty(0x040C), None, false, 0.0);
+        open.keep_money_key(None).unwrap();
+
+        let target = dir.join("locked.mrb");
+        let converted = protected.convert_to(&target).unwrap();
+        assert!(converted.is_protected());
+        assert!(store::is_encrypted(&target).unwrap());
+        assert!(matches!(store::load(&target, None), Err(StoreError::PasswordRequired)));
+        assert!(store::load(&target, Some("secret")).is_ok());
+
+        let target = dir.join("open.mrb");
+        assert!(!open.convert_to(&target).unwrap().is_protected());
+        assert!(!store::is_encrypted(&target).unwrap());
+        drop(converted);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_new_password_covers_the_backups() {
+        let dir = temp_dir("password");
+        let path = dir.join("Finances.mrb");
+        drop(Doc::create(&path, Book::new_empty(0x040C), None).unwrap());
+        // Opening makes a plain backup.
+        let mut doc = Doc::open_native(&path, None).unwrap();
+        let backup = doc.backup.clone().unwrap();
+        assert!(!store::is_encrypted(&backup).unwrap());
+        doc.set_password(Some("secret")).unwrap();
+        assert!(store::is_encrypted(&path).unwrap());
+        assert!(store::is_encrypted(&backup).unwrap());
+        assert!(store::load(&backup, Some("secret")).is_ok());
+        doc.set_password(None).unwrap();
+        assert!(!store::is_encrypted(&backup).unwrap());
+        drop(doc);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
