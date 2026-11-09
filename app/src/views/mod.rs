@@ -8,6 +8,7 @@ pub mod home;
 pub mod import;
 pub mod inspector;
 pub mod lists;
+pub mod loans;
 pub mod register;
 pub mod reminders;
 pub mod reports;
@@ -26,6 +27,8 @@ pub enum Nav {
     Home,
     Accounts,
     Register(AccountId),
+    /// A loan's progress and schedule.
+    Loan(AccountId),
     Bills,
     Forecast,
     Search,
@@ -47,6 +50,7 @@ pub struct State {
     pub bills: bills::BillsState,
     pub forecast: forecast::ForecastState,
     pub search: search::SearchState,
+    pub loans: loans::LoanState,
     pub lists: lists::ListsState,
     pub securities: securities::SecuritiesState,
     pub inspector: inspector::InspectorState,
@@ -58,6 +62,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, nav: Nav, state: &mut State) -> Option<A
         Nav::Home => home::show(ui, doc),
         Nav::Accounts => accounts::show(ui, doc, &mut state.accounts),
         Nav::Register(id) => register::show(ui, doc, id, &mut state.register),
+        Nav::Loan(id) => loans::show(ui, doc, id, &mut state.loans),
         Nav::Bills => bills::show(ui, doc, &mut state.bills),
         Nav::Forecast => forecast::show(ui, doc, &mut state.forecast),
         Nav::Search => search::show(ui, doc, &mut state.search),

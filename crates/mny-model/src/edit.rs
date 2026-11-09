@@ -468,6 +468,7 @@ impl Book {
         let mut a = input.to_account(id);
         a.closed = old.closed;
         a.flags = old.flags;
+        a.loan = old.loan.clone();
         if old.kind == AccountKind::Investment {
             a.related = old.related;
             a.opening_balance = Amount::ZERO;
@@ -767,6 +768,8 @@ impl Book {
         let mut input = self.input_from(&s.template);
         input.date = s.next_date.ok_or_else(|| EditError::Invalid("this series is finished".into()))?;
         input.status = Status::Uncleared;
+        // A loan payment: principal and interest from what is owed then.
+        let _ = self.split_loan_payment(&mut input);
         Ok(input)
     }
 
@@ -1138,6 +1141,7 @@ impl AccountInput {
             number: self.number.trim().to_string(),
             comment: self.comment.trim().to_string(),
             flags: 0,
+            loan: None,
         }
     }
 }

@@ -17,6 +17,7 @@ pub mod edit;
 pub mod exchange;
 pub mod forecast;
 mod load;
+pub mod loan;
 pub mod mnysave;
 pub mod report;
 pub mod search;
@@ -106,6 +107,9 @@ pub struct Account {
     pub comment: String,
     /// Raw `ACCT.grfFlags`.
     pub flags: u32,
+    /// Terms of a loan (Money's loan wizard).
+    #[serde(default)]
+    pub loan: Option<loan::LoanTerms>,
 }
 
 impl Account {

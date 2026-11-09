@@ -573,6 +573,7 @@ fn write_accounts(t: &mut Tables, base: &Book, book: &Book) {
         put_text(ta, &mut row, "mNum", &a.number);
         put_text(ta, &mut row, "mComment", &a.comment);
         put_int(ta, &mut row, "grfFlags", a.flags as i32);
+        write_loan_terms(ta, &mut row, a.loan.as_ref(), original.is_none());
         if let Some(o) = &original {
             touch(ta, o, &mut row);
         }
@@ -588,6 +589,38 @@ fn write_accounts(t: &mut Tables, base: &Book, book: &Book) {
     if let Some(x) = &mut t.xacct {
         update_balance_caches(x, base, book);
     }
+}
+
+/// Loan terms (`ACCT` columns of Money's loan wizard), written only when
+/// they differ from what the row holds. A new account that is not a loan
+/// gets none (its template row may come from another loan).
+fn write_loan_terms(ta: &Rows, row: &mut [Value], terms: Option<&crate::loan::LoanTerms>, new: bool) {
+    let current = crate::load::loan_terms(|c| ta.get(row, c));
+    let Some(l) = terms else {
+        if new && current.is_some() {
+            put_int(ta, row, "frq", -1);
+            put_int(ta, row, "frqCpd", -1);
+            put_int(ta, row, "iPmtMax", -1);
+        }
+        return;
+    };
+    if current.as_ref() == Some(l) {
+        return;
+    }
+    // Stored negative for a loan owed.
+    let signed = |a: Amount| if l.lent { a } else { -a };
+    put_f64(ta, row, "rateUser", l.rate);
+    put_f64(ta, row, "rateCalc", l.rate);
+    put_int(ta, row, "frq", l.frequency.code);
+    put_f64(ta, row, "cFrqInst", l.frequency.count);
+    put_int(ta, row, "frqCpd", l.compounding.code);
+    put_f64(ta, row, "cFrqInstCpd", l.compounding.count);
+    put_int(ta, row, "iPmtMax", l.payments);
+    put_money(ta, row, "amtPI", signed(l.payment));
+    put_money(ta, row, "amtPayment", signed(l.total_payment));
+    put_money(ta, row, "amtBalloon", signed(l.balloon));
+    put_id(ta, row, "hcatInterest", l.interest_category);
+    put_bool(ta, row, "fLent", l.lent);
 }
 
 /// Mirror tables (XACCT, XPAY): one row per entity, cached figures that

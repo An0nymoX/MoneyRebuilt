@@ -138,7 +138,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     }
 
     let mut pending: Vec<Pending> = Vec::new();
-    header(ui, doc, &acct);
+    if header(ui, doc, &acct) {
+        return Some(Action::Nav(crate::views::Nav::Loan(acct_id)));
+    }
     ui.add_space(12.0);
 
     if acct.kind == AccountKind::Investment {
@@ -444,7 +446,9 @@ fn trade_owner(doc: &Doc, t: &Transaction) -> Option<(AccountId, String)> {
     (other.kind == AccountKind::Investment && peer.trade.is_some()).then(|| (other.id, other.name.clone()))
 }
 
-fn header(ui: &mut Ui, doc: &Doc, acct: &mny_model::Account) {
+/// Returns whether the loan details were asked for.
+fn header(ui: &mut Ui, doc: &Doc, acct: &mny_model::Account) -> bool {
+    let mut loan = false;
     let book = &doc.book;
     let fmt = &doc.fmt;
     let p = pal(ui);
@@ -464,6 +468,9 @@ fn header(ui: &mut Ui, doc: &Doc, acct: &mny_model::Account) {
                 if let Some(rel) = acct.related.and_then(|r| book.account(r)) {
                     ui.label(weak(ui, crate::i18n::t("linked to")).size(12.0));
                     ui.label(RichText::new(&rel.name).size(12.0));
+                }
+                if acct.loan.is_some() && ui.link(crate::i18n::t("📉 Loan details")).clicked() {
+                    loan = true;
                 }
             });
         });
@@ -488,6 +495,7 @@ fn header(ui: &mut Ui, doc: &Doc, acct: &mny_model::Account) {
             });
         });
     });
+    loan
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

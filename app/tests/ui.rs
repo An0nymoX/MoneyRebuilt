@@ -452,6 +452,45 @@ fn find_and_replace_across_accounts() {
 }
 
 #[test]
+fn create_a_loan_and_record_a_payment() {
+    let dir = temp_dir("loan");
+    let path = save(&two_accounts(), &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Accounts");
+    click(&mut h, "+ New loan");
+    fill(&mut h, "Account name", "Crédit auto");
+    fill(&mut h, "Lender", "Banque Auto");
+    fill(&mut h, "Amount borrowed", "12000");
+    fill(&mut h, "Interest rate", "4,95");
+    fill(&mut h, "Number of payments", "36");
+    assert!(h.query_by_label_contains("359,38").is_some(), "the payment is computed");
+    shot(&mut h, "loan_dialog");
+    click(&mut h, "Create the loan");
+    let (loan, chk) = {
+        let b = book(&h);
+        let a = b.accounts.iter().find(|a| a.name == "Crédit auto").unwrap();
+        let t = a.loan.as_ref().unwrap();
+        assert_eq!(t.payment, Amount(3_593_800));
+        assert_eq!(t.interest_category, Some(cat(b, "Frais bancaires : Intérêts payés")));
+        assert_eq!(b.balance(a.id), Amount::from_units(-12000));
+        (a.id, b.accounts[0].id)
+    };
+    // The loan screen opens.
+    assert!(h.query_by_label("Owed today").is_some());
+    assert!(h.query_by_label("36 payments left").is_some());
+    shot(&mut h, "loan");
+    // The first payment, recorded from the bills: principal and interest.
+    click(&mut h, "Bills & deposits");
+    click(&mut h, "✔ Pay");
+    click(&mut h, "Record");
+    let b = book(&h);
+    assert_eq!(b.balance(loan), Amount::from_units(-12000) + Amount(3_098_800));
+    assert_eq!(b.balance(chk), Amount::from_units(1000) - Amount(3_593_800));
+    let paid = b.transactions.iter().find(|t| t.account == chk).unwrap();
+    assert_eq!(paid.splits.iter().map(|s| s.amount).collect::<Vec<_>>(), vec![Amount(-3_098_800), Amount(-495_000)]);
+}
+
+#[test]
 fn budget_plan_and_categories() {
     let dir = temp_dir("budget");
     let path = save(&two_accounts(), &dir);

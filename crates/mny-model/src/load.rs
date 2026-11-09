@@ -102,6 +102,7 @@ pub(crate) fn load(db: &Database) -> Result<Book, LoadError> {
                 number: text(r.get("mNum")),
                 comment: text(r.get("mComment")),
                 flags: int(r.get("grfFlags"), 0) as u32,
+                loan: loan_terms(|c| r.get(c)),
             })
         })
         .collect();
@@ -414,4 +415,30 @@ fn load_budgets(db: &Database, book: &mut Book) -> Result<(), LoadError> {
         })
         .collect();
     Ok(())
+}
+
+/// Loan terms of an `ACCT` row (`frq` and `iPmtMax` set by the loan wizard).
+pub(crate) fn loan_terms<'a>(get: impl Fn(&str) -> &'a Value) -> Option<loan::LoanTerms> {
+    let frq = get("frq").as_i32()?;
+    let payments = get("iPmtMax").as_i32()?;
+    if frq < 0 || payments <= 0 {
+        return None;
+    }
+    let count = |col: &str| get(col).as_f64().filter(|c| *c > 0.0).unwrap_or(1.0);
+    let frequency = Frequency { code: frq, count: count("cFrqInst") };
+    let compounding = match get("frqCpd").as_i32() {
+        Some(c) if c >= 0 => Frequency { code: c, count: count("cFrqInstCpd") },
+        _ => frequency,
+    };
+    Some(loan::LoanTerms {
+        rate: get("rateUser").as_f64().unwrap_or(0.0),
+        frequency,
+        compounding,
+        payments,
+        payment: money(get("amtPI")).abs(),
+        total_payment: money(get("amtPayment")).abs(),
+        balloon: money(get("amtBalloon")).abs(),
+        interest_category: id(get("hcatInterest")),
+        lent: get("fLent").as_bool(),
+    })
 }

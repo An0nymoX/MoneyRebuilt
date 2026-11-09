@@ -57,6 +57,13 @@ it into a MoneyRebuilt file (`.mrb`), or start a new file.
   one of them) over 1–12 months from bills, deposits, transfers and entries
   already dated in the future; overdue bills count today. Shows the lowest
   point and warns before the balance goes below zero.
+* **Loans:** a wizard creates the loan account, its terms (amount, rate,
+  frequency, number of payments, balloon, interest category) and the
+  scheduled payment; each payment recorded is split between principal (a
+  transfer to the loan) and interest, from the balance owed, as Money does.
+  A loan screen shows what is owed, the payoff date, the interest left, the
+  balance curve and the amortization schedule; terms can be changed. Money
+  loans are read and written back.
 * **Budgets** computed like Money's budget summary (scheduled bills included,
   income − spending "remaining"), with a plan editor (amount and frequency
   per category), several budgets, copy/rename/delete.

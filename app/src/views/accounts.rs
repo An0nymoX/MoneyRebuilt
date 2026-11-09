@@ -16,6 +16,7 @@ use crate::widgets::{card, money_rich, weak};
 pub struct AccountsState {
     show_closed: bool,
     dialog: Option<AccountDialog>,
+    loan: Option<crate::views::loans::LoanDialog>,
 }
 
 impl AccountsState {
@@ -130,6 +131,7 @@ impl AccountDialog {
 pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action> {
     let mut action = None;
     let mut edit: Option<AccountId> = None;
+    let mut new_loan = false;
     {
         let book = &doc.book;
         let fmt = &doc.fmt;
@@ -141,6 +143,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if forms::primary(ui, crate::i18n::t("+ New account")).clicked() {
                         st.open_new();
+                    }
+                    if ui.button(crate::i18n::t("+ New loan")).clicked() {
+                        new_loan = true;
                     }
                 });
             }
@@ -224,7 +229,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action
     if let Some(id) = edit {
         st.dialog = AccountDialog::edit(doc, id);
     }
+    if new_loan {
+        st.loan = Some(crate::views::loans::LoanDialog::new(doc));
+    }
     if let Some(a) = dialog(ui.ctx(), doc, st) {
+        action = Some(a);
+    }
+    if let Some(a) = crate::views::loans::dialog(ui.ctx(), doc, &mut st.loan) {
         action = Some(a);
     }
     action

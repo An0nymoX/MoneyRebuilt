@@ -174,6 +174,37 @@ multiples ("every 2 weeks", "every 4 months", "every 2 years"…) fit
 `cFrqInst`. "Bimensuelle" (twice a month) is not a multiple of a unit and
 its encoding is unknown; MoneyRebuilt does not offer it.
 
+### Loans (`ACCT` loan columns, observed and checked by amortization)
+The loan wizard stores the terms on the loan account (`at = 6`; a loan
+lent would be an asset with `fLent`). The amount borrowed is `amtOpen`
+(negative) and the loan date `dtOpen`.
+
+| Column | Meaning | Sample (car loan) |
+|---|---|---|
+| `rateUser`, `rateCalc` | annual rate, percent | 4.95 |
+| `frq`, `cFrqInst` | payment frequency (same codes as bills) | 3, 1 (monthly) |
+| `frqCpd`, `cFrqInstCpd` | compounding frequency | 3, 1 |
+| `iPmtMax` | number of payments | 36 |
+| `amtPI` | principal + interest per payment (negative when owed) | −359.38 |
+| `amtPayment` | whole payment, fees included | −359.38 |
+| `amtBalloon` | left for the last payment | 0 |
+| `hcatInterest` | category of the interest | 162 |
+| `fLent` | money lent rather than borrowed | false |
+
+`amtPI` is the annuity payment: 12 000 × i / (1 − (1 + i)^−36) with
+i = 4.95 % / 12 gives 359.38 exactly; the first payment (`BILL.dt`
+2004-09-01, one period after `dtOpen`) is 49.50 interest + 309.88
+principal, and payment #36 falls on the series' `dtMax` (2007-08-01).
+The friend's loan (rate 0, quarterly, 5 × 152.40 = 762) fits too.
+
+The payment series is a split template: line 0 transfers the **whole**
+payment to the loan account (memo "Capital"), line 1 is **0.00** in
+`hcatInterest` (memo "Intérêts"); the parent has `grftt` 0x20_0020. The
+principal/interest split is made when a payment is recorded, from the
+balance owed and the periodic rate (equivalent rate when compounding
+differs: (1 + r/m)^(m/n) − 1). MoneyRebuilt does the same, and writes
+these columns back only when the terms change.
+
 ### Investment actions (`TRN.act`)
 `1` buy, `2` sell, `3` dividend are confirmed from data. The labels of the
 other actions are not stored as plain strings in Money's resource DLLs
