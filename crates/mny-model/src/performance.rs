@@ -51,8 +51,10 @@ pub struct Position {
     pub income: Vec<(NaiveDate, Amount)>,
     /// Price used for the value, and its date.
     pub price: Option<(NaiveDate, f64)>,
+    /// Valuation day.
+    pub day: NaiveDate,
     /// Money in (negative) and out (positive) of the position, the last
-    /// one being its value on the valuation day.
+    /// one being its value on the valuation day (when it has a price).
     pub flows: Vec<(NaiveDate, f64)>,
 }
 
@@ -86,8 +88,12 @@ impl Position {
         self.realized() + self.unrealized().unwrap_or(Amount::ZERO) + self.income_total()
     }
 
-    /// Annualized return, all flows considered.
+    /// Annualized return, all flows considered. `None` while shares held
+    /// have no price: their value is unknown.
     pub fn xirr(&self) -> Option<f64> {
+        if self.is_open() && self.price.is_none() {
+            return None;
+        }
         xirr(&self.flows)
     }
 
@@ -100,7 +106,10 @@ impl Position {
 /// included, for their realized gains), by security.
 pub fn positions(book: &Book, acct: AccountId, day: NaiveDate) -> Vec<Position> {
     let mut txns: Vec<&Transaction> = book.transactions_for(acct).filter(|t| t.date <= day && t.security.is_some() && t.trade.is_some()).collect();
-    txns.sort_by_key(|t| (t.date, t.id));
+    // On one day, shares come in before they go out, whatever order they
+    // were entered in: a sale entered before that day's purchase still
+    // takes the oldest lots, and never finds none.
+    txns.sort_by_key(|t| (t.date, t.trade.map_or(0, |tr| -tr.action.share_direction()), t.id));
     let mut map: BTreeMap<SecurityId, Position> = BTreeMap::new();
     for t in txns {
         let (Some(sec), Some(tr)) = (t.security, t.trade) else { continue };
@@ -112,6 +121,7 @@ pub fn positions(book: &Book, acct: AccountId, day: NaiveDate) -> Vec<Position> 
             sales: Vec::new(),
             income: Vec::new(),
             price: None,
+            day,
             flows: Vec::new(),
         });
         let amount = t.amount;
@@ -129,7 +139,9 @@ pub fn positions(book: &Book, acct: AccountId, day: NaiveDate) -> Vec<Position> 
             }
             InvestAction::Sell | InvestAction::RemoveShares => {
                 let (basis, bought) = take_lots(&mut p.lots, tr.quantity);
-                p.quantity -= tr.quantity;
+                // Selling more than held (an entry missing in the file)
+                // leaves none, not a negative holding.
+                p.quantity = (p.quantity - tr.quantity).max(0.0);
                 let out = -amount;
                 // Shares moved out are not sold: no gain.
                 let proceeds = if tr.action == InvestAction::Sell { out } else { basis };
@@ -246,11 +258,17 @@ pub fn xirr(flows: &[(NaiveDate, f64)]) -> Option<f64> {
 pub struct Totals {
     pub value: Amount,
     pub cost: Amount,
+    /// Cost of the positions with a price, which the unrealized gain is
+    /// measured against.
+    pub priced_cost: Amount,
     pub unrealized: Amount,
     pub realized: Amount,
     pub income: Amount,
     /// Positions without a price (valued at cost).
     pub unpriced: usize,
+    /// Positions in a currency without an exchange rate to the default
+    /// one (counted without conversion).
+    pub unconverted: usize,
     pub xirr: Option<f64>,
 }
 
@@ -268,59 +286,72 @@ pub fn portfolio(book: &Book, day: NaiveDate) -> Vec<Position> {
 
 /// Totals of `positions` in the default currency.
 pub fn totals(book: &Book, positions: &[Position]) -> Totals {
-    let to = book.info.default_currency;
-    let conv = |acct: AccountId, a: Amount| match (book.account_currency(acct).map(|c| c.id), to) {
-        (Some(from), Some(to)) if from != to => book.convert(a, from, to).unwrap_or(a),
-        _ => a,
-    };
     let mut t = Totals::default();
     let mut flows = Vec::new();
     for p in positions {
-        let cost = conv(p.account, p.cost());
+        let rate = factor(book, p.account);
+        if rate.is_none() {
+            t.unconverted += 1;
+        }
+        let conv = |a: Amount| to_default(book, p.account, a).unwrap_or(a);
+        let cost = conv(p.cost());
+        t.cost += cost;
         match p.value() {
             Some(v) => {
-                t.value += conv(p.account, v);
-                t.unrealized += conv(p.account, v) - cost;
+                let v = conv(v);
+                t.value += v;
+                t.unrealized += v - cost;
+                t.priced_cost += cost;
             }
             None => {
+                // Counted at cost, in the value and the return alike.
                 t.value += cost;
                 t.unpriced += 1;
+                flows.push((p.day, cost.to_f64()));
             }
         }
-        t.cost += cost;
-        t.realized += conv(p.account, p.realized());
-        t.income += conv(p.account, p.income_total());
-        let rate = factor(book, p.account);
+        t.realized += conv(p.realized());
+        t.income += conv(p.income_total());
+        let rate = rate.unwrap_or(1.0);
         flows.extend(p.flows.iter().map(|(d, v)| (*d, v * rate)));
     }
     t.xirr = xirr(&flows);
     t
 }
 
-/// Exchange rate from an account's currency to the default currency.
-fn factor(book: &Book, acct: AccountId) -> f64 {
-    let unit = Amount::from_units(1_000_000);
+/// `a`, in `acct`'s currency, converted to the default currency; `None`
+/// without an exchange rate.
+fn to_default(book: &Book, acct: AccountId, a: Amount) -> Option<Amount> {
     match (book.account_currency(acct).map(|c| c.id), book.info.default_currency) {
-        (Some(from), Some(to)) if from != to => book.convert(unit, from, to).map_or(1.0, |a| a.to_f64() / unit.to_f64()),
-        _ => 1.0,
+        (Some(from), Some(to)) if from != to => book.convert(a, from, to),
+        _ => Some(a),
     }
+}
+
+/// Exchange rate from an account's currency to the default currency.
+fn factor(book: &Book, acct: AccountId) -> Option<f64> {
+    let unit = Amount::from_units(1_000_000);
+    to_default(book, acct, unit).map(|a| a.to_f64() / unit.to_f64())
 }
 
 /// Realized gains and income per calendar year, in the default currency.
 pub fn by_year(book: &Book, positions: &[Position]) -> BTreeMap<i32, (Amount, Amount)> {
-    let to = book.info.default_currency;
-    let conv = |acct: AccountId, a: Amount| match (book.account_currency(acct).map(|c| c.id), to) {
-        (Some(from), Some(to)) if from != to => book.convert(a, from, to).unwrap_or(a),
-        _ => a,
-    };
     let mut out: BTreeMap<i32, (Amount, Amount)> = BTreeMap::new();
     for p in positions {
+        let conv = |a: Amount| to_default(book, p.account, a).unwrap_or(a);
         for s in &p.sales {
-            out.entry(s.date.year()).or_default().0 += conv(p.account, s.gain());
+            out.entry(s.date.year()).or_default().0 += conv(s.gain());
         }
         for (d, a) in &p.income {
-            out.entry(d.year()).or_default().1 += conv(p.account, *a);
+            out.entry(d.year()).or_default().1 += conv(*a);
         }
     }
     out
+}
+
+/// The day to value investments on when the data stops at `last`: the
+/// newest price, if later, so that a file not updated for a while is
+/// valued with its latest quotes, as its holdings are.
+pub fn valuation_day(book: &Book, last: NaiveDate) -> NaiveDate {
+    book.prices.values().filter_map(|v| v.last()).map(|p| p.0).max().map_or(last, |p| p.max(last))
 }

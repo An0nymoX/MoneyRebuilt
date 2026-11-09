@@ -1,10 +1,12 @@
 //! Investment performance: gains, income and annualized return of every
 //! position, lots and sales of the one selected, and results per year.
 
+use std::collections::BTreeMap;
+
 use chrono::NaiveDate;
 use eframe::egui::{self, Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
-use mny_model::performance::{Position, by_year, portfolio, positions, totals};
+use mny_model::performance::{Position, Totals, by_year, portfolio, positions, totals, valuation_day};
 use mny_model::{AccountId, AccountKind, Amount, SecurityId};
 
 use crate::app::{Action, Doc};
@@ -19,7 +21,20 @@ pub struct PerformanceState {
     account: Option<AccountId>,
     show_sold: bool,
     selected: Option<(AccountId, SecurityId)>,
-    cache: Option<(u64, NaiveDate, Option<AccountId>, Vec<Position>)>,
+    cache: Option<Cached>,
+}
+
+/// Results for one revision, day and account choice.
+struct Cached {
+    key: (u64, NaiveDate, Option<AccountId>),
+    positions: Vec<Position>,
+    totals: Totals,
+    years: BTreeMap<i32, (Amount, Amount)>,
+}
+
+/// An amount for `units` of a price.
+fn priced(units: f64, price: f64) -> Amount {
+    Amount((units * price * Amount::SCALE as f64).round() as i64)
 }
 
 fn pct(fmt: &crate::fmt::Fmt, v: Option<f64>) -> String {
@@ -36,7 +51,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut PerformanceState) -> Option<Act
     let book = &doc.book;
     let fmt = &doc.fmt;
     let p = pal(ui);
-    let day = doc.as_of;
+    // A file not updated for a while is valued with its latest quotes.
+    let day = if doc.stale { valuation_day(book, doc.as_of) } else { doc.as_of };
     let accounts: Vec<AccountId> =
         book.accounts_sorted().iter().filter(|a| a.kind == AccountKind::Investment && !a.is_watch_list()).map(|a| a.id).collect();
     header(ui, crate::i18n::t("Investment performance"), &crate::trf!("Valued on {} with the latest prices", fmt.date(day)));
@@ -50,15 +66,15 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut PerformanceState) -> Option<Act
     if st.account.is_some_and(|a| !accounts.contains(&a)) {
         st.account = None;
     }
-    if st.cache.as_ref().is_none_or(|c| c.0 != doc.revision || c.1 != day || c.2 != st.account) {
+    let key = (doc.revision, day, st.account);
+    if st.cache.as_ref().is_none_or(|c| c.key != key) {
         let ps = match st.account {
             Some(a) => positions(book, a, day),
             None => portfolio(book, day),
         };
-        st.cache = Some((doc.revision, day, st.account, ps));
+        st.cache = Some(Cached { key, totals: totals(book, &ps), years: by_year(book, &ps), positions: ps });
     }
-    let all = &st.cache.as_ref().expect("computed above").3;
-    let t = totals(book, all);
+    let Cached { positions: all, totals: t, years, .. } = st.cache.as_ref().expect("computed above");
     let sym = doc.default_sym();
 
     ui.horizontal(|ui| {
@@ -84,7 +100,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut PerformanceState) -> Option<Act
             &mut c[1],
             crate::i18n::t("Unrealized gain"),
             RichText::new(fmt.money(t.unrealized, sym)).color(signed_color(p, t.unrealized)),
-            Some(weak_text(p, pct(fmt, ratio(t.unrealized, t.cost)))),
+            Some(weak_text(p, pct(fmt, ratio(t.unrealized, t.priced_cost)))),
         );
         stat_tile(
             &mut c[2],
@@ -109,9 +125,21 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut PerformanceState) -> Option<Act
         ui.add_space(6.0);
         ui.label(weak(ui, crate::trf!("{} position(s) without a price are counted at cost.", t.unpriced)).size(12.0));
     }
+    if t.unconverted > 0 {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(crate::trf!("{} position(s) in a currency without an exchange rate are counted without conversion.", t.unconverted))
+                .size(12.0)
+                .color(p.warning),
+        );
+    }
     ui.add_space(12.0);
 
     let rows: Vec<&Position> = all.iter().filter(|x| st.show_sold || x.is_open()).collect();
+    // A position no longer shown (sold, other account) loses the selection.
+    if st.selected.is_some_and(|sel| !rows.iter().any(|x| (x.account, x.security) == sel)) {
+        st.selected = None;
+    }
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         card(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -123,14 +151,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut PerformanceState) -> Option<Act
             }
         });
         if let Some(sel) = st.selected
-            && let Some(pos) = all.iter().find(|x| (x.account, x.security) == sel)
+            && let Some(pos) = rows.iter().find(|x| (x.account, x.security) == sel)
         {
             ui.add_space(14.0);
             if let Some(a) = details(ui, doc, pos) {
                 action = Some(a);
             }
         }
-        let years = by_year(book, all);
         if !years.is_empty() {
             ui.add_space(14.0);
             card(ui, |ui| {
@@ -256,7 +283,7 @@ fn details(ui: &mut Ui, doc: &Doc, x: &Position) -> Option<Action> {
             });
         });
         if let Some((d, pr)) = x.price {
-            ui.label(weak(ui, crate::trf!("Price {} on {}", fmt.money(Amount((pr * 10_000.0).round() as i64), sym), fmt.date(d))).size(12.0));
+            ui.label(weak(ui, crate::trf!("Price {} on {}", fmt.money(priced(1.0, pr), sym), fmt.date(d))).size(12.0));
         }
         ui.add_space(6.0);
         if !x.lots.is_empty() {
@@ -281,7 +308,7 @@ fn details(ui: &mut Ui, doc: &Doc, x: &Position) -> Option<Action> {
                     ui.label(weak(ui, fmt.money(per, sym)));
                     match price {
                         Some(pr) => {
-                            let v = Amount((l.quantity * pr * 10_000.0).round() as i64);
+                            let v = priced(l.quantity, pr);
                             ui.label(fmt.money(v, sym));
                             ui.label(RichText::new(fmt.money(v - l.cost, sym)).color(signed_color(p, v - l.cost)));
                         }

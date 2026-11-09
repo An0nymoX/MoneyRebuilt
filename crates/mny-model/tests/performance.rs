@@ -1,6 +1,6 @@
 //! Investment performance: lots, gains, income and annualized return.
 
-use mny_model::performance::{by_year, portfolio, positions, totals, xirr};
+use mny_model::performance::{by_year, portfolio, positions, totals, valuation_day, xirr};
 use mny_model::{AccountInput, AccountKind, Amount, Book, InvestAction, NaiveDate, TradeInput};
 
 const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
@@ -86,12 +86,64 @@ fn return_of_capital_removals_and_totals() {
     assert_eq!(p.cost(), u(200), "500 − 100 returned, half removed");
     assert_eq!(p.sales[0].gain(), Amount::ZERO, "shares moved out are not a sale");
     assert!(p.value().is_none());
+    // Shares held without a price: no return to show.
+    assert_eq!(p.xirr(), None);
     let t = totals(&b, &ps);
     assert_eq!(t.unpriced, 1);
     assert_eq!(t.value, u(960) + u(200));
     assert_eq!((t.realized, t.income, t.unrealized), (u(625), u(180), u(225)));
-    assert!(t.xirr.is_some());
+    // The unrealized gain is measured against the cost of priced shares.
+    assert_eq!((t.cost, t.priced_cost), (u(935), u(735)));
+    // Unpriced shares count at cost in the return too, as in the value.
+    let mut flows: Vec<_> = ps.iter().flat_map(|p| p.flows.iter().copied()).collect();
+    flows.push((d(2023, 1, 1), 200.0));
+    let r = t.xirr.unwrap();
+    assert!((r - xirr(&flows).unwrap()).abs() < 1e-9, "{r}");
+    assert!((0.0..0.5).contains(&r), "{r}");
     assert_eq!(portfolio(&b, d(2023, 1, 1)).len(), 2);
+}
+
+#[test]
+fn same_day_order_and_overselling() {
+    let mut b = Book::new_empty(0x040C);
+    let inv = b.add_account(&AccountInput::new("CTO", AccountKind::Investment)).unwrap();
+    let sec = b.add_security("Total", "TTE").unwrap();
+    // The sale is entered first, the purchase it sells from second.
+    trade(&mut b, (inv, sec), d(2024, 3, 1), InvestAction::Sell, 4.0, 60.0, 0);
+    trade(&mut b, (inv, sec), d(2024, 3, 1), InvestAction::Buy, 10.0, 50.0, 0);
+    let ps = positions(&b, inv, d(2024, 3, 1));
+    let s = ps[0].sales[0];
+    assert_eq!((s.basis, s.gain()), (u(200), u(40)));
+    assert!((ps[0].quantity - 6.0).abs() < 1e-9);
+    // Selling more than held (a purchase missing from the file): none left.
+    trade(&mut b, (inv, sec), d(2024, 4, 1), InvestAction::Sell, 9.0, 60.0, 0);
+    b.set_price(sec, d(2024, 4, 1), 60.0).unwrap();
+    let p = &positions(&b, inv, d(2024, 4, 1))[0];
+    assert_eq!(p.quantity, 0.0);
+    assert_eq!((p.value(), p.cost()), (Some(Amount::ZERO), Amount::ZERO));
+    assert_eq!(p.sales[1].basis, u(300));
+}
+
+#[test]
+fn foreign_positions_and_stale_files() {
+    let mut b = Book::new_empty(0x040C);
+    let mut a = AccountInput::new("Broker US", AccountKind::Investment);
+    a.currency = Some(2);
+    let inv = b.add_account(&a).unwrap();
+    let sec = b.add_security("Apple", "AAPL").unwrap();
+    trade(&mut b, (inv, sec), d(2023, 1, 2), InvestAction::Buy, 10.0, 100.0, 0);
+    b.set_price(sec, d(2024, 1, 2), 150.0).unwrap();
+    let ps = positions(&b, inv, d(2024, 1, 2));
+    // No dollar rate: counted without conversion, and said so.
+    let t = totals(&b, &ps);
+    assert_eq!((t.unconverted, t.value), (1, u(1500)));
+    b.rates.insert((2, 1), (d(2024, 1, 2), 0.9));
+    let t = totals(&b, &ps);
+    assert_eq!((t.unconverted, t.value, t.unrealized), (0, u(1350), u(450)));
+    // A file whose last entry is older than its latest quote is valued
+    // with that quote, as its holdings are.
+    assert_eq!(valuation_day(&b, d(2023, 1, 2)), d(2024, 1, 2));
+    assert_eq!(valuation_day(&b, d(2025, 1, 1)), d(2025, 1, 1));
 }
 
 #[test]
@@ -114,13 +166,14 @@ fn agrees_with_holdings_on_money_sample() {
     }
     let db = mny_jet::Database::open(SAMPLE, None).unwrap();
     let book = Book::from_database(&db).unwrap();
-    let day = book.date_range().unwrap().1;
+    let day = valuation_day(&book, book.date_range().unwrap().1);
     let ps = portfolio(&book, day);
     assert!(!ps.is_empty());
     for a in book.accounts.iter().filter(|a| a.kind == AccountKind::Investment && !a.is_watch_list()) {
         for h in book.holdings(a.id) {
             let p = ps.iter().find(|p| p.account == a.id && p.security == h.security).unwrap();
             assert!((p.quantity - h.quantity).abs() < 1e-6, "{} shares", a.name);
+            assert_eq!(p.price, h.last_price, "{} is valued with the latest price", a.name);
         }
     }
     let t = totals(&book, &ps);

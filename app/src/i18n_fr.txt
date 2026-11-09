@@ -835,6 +835,7 @@ received or reinvested => perçus ou réinvestis
 Annual return => Rendement annuel
 money-weighted (XIRR) => pondéré par les flux (TRI)
 {} position(s) without a price are counted at cost. => {} position(s) sans cours comptée(s) au prix de revient.
+{} position(s) in a currency without an exchange rate are counted without conversion. => {} position(s) dans une devise sans taux de change comptée(s) sans conversion.
 Positions => Positions
 No position held. => Aucune position détenue.
 Shares => Titres
