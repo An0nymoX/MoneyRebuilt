@@ -48,6 +48,11 @@ it into a MoneyRebuilt file (`.mrb`), or start a new file.
   are due (Money's setting, read from and written to `.mny` files); when a
   file opens, **reminders** list what is overdue or due soon, each recorded or
   skipped in one click.
+* **Find & replace** across every account: text (payee, memo, number,
+  category, amount), account, category (with subcategories and split lines),
+  payee, dates, amount range, type and status; then change the category,
+  payee or status of the selection, or delete it, as one undoable step, or
+  jump to an entry in its register.
 * **Cash-flow forecast:** the projected balance of the everyday accounts (or
   one of them) over 1–12 months from bills, deposits, transfers and entries
   already dated in the future; overdue bills count today. Shows the lowest

@@ -11,6 +11,7 @@ pub mod lists;
 pub mod register;
 pub mod reminders;
 pub mod reports;
+pub mod search;
 pub mod securities;
 pub mod txn_form;
 pub mod welcome;
@@ -27,6 +28,7 @@ pub enum Nav {
     Register(AccountId),
     Bills,
     Forecast,
+    Search,
     Budget,
     Reports,
     Categories,
@@ -44,6 +46,7 @@ pub struct State {
     pub accounts: accounts::AccountsState,
     pub bills: bills::BillsState,
     pub forecast: forecast::ForecastState,
+    pub search: search::SearchState,
     pub lists: lists::ListsState,
     pub securities: securities::SecuritiesState,
     pub inspector: inspector::InspectorState,
@@ -57,6 +60,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, nav: Nav, state: &mut State) -> Option<A
         Nav::Register(id) => register::show(ui, doc, id, &mut state.register),
         Nav::Bills => bills::show(ui, doc, &mut state.bills),
         Nav::Forecast => forecast::show(ui, doc, &mut state.forecast),
+        Nav::Search => search::show(ui, doc, &mut state.search),
         Nav::Budget => budget::show(ui, doc, &mut state.budget),
         Nav::Reports => reports::show(ui, doc, &mut state.reports),
         Nav::Categories => lists::categories(ui, doc, &mut state.lists),

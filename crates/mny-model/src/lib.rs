@@ -19,6 +19,7 @@ pub mod forecast;
 mod load;
 pub mod mnysave;
 pub mod report;
+pub mod search;
 pub mod store;
 
 pub use amount::Amount;

@@ -61,6 +61,22 @@ pub struct RegisterState {
 }
 
 impl RegisterState {
+    /// Shows transaction `id` of `acct`: filters cleared, scrolled to and
+    /// selected (in the form when the file is editable).
+    pub fn reveal(&mut self, doc: &Doc, acct: AccountId, id: TxnId) {
+        self.filter.clear();
+        self.range = RangePreset::All;
+        self.reconcile = None;
+        self.trade = None;
+        self.scrolled_for = Some(acct);
+        self.selected = Some(id);
+        self.scroll_to = Some(id);
+        self.form = Some(match doc.book.input_for(id) {
+            Ok(input) if doc.editable => TxnForm::from_input(Some(id), &input, &doc.fmt),
+            _ => TxnForm::new(acct, doc.as_of),
+        });
+    }
+
     /// Opens the import preview (statement dropped on the window).
     pub fn open_import(&mut self, d: crate::views::import::ImportDialog) {
         self.import = Some(d);

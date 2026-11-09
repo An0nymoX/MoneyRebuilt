@@ -102,6 +102,8 @@ pub enum Action {
     EditMoney,
     /// Show the bill reminders.
     Reminders,
+    /// Open a register on one of its transactions.
+    Reveal(mny_model::AccountId, mny_model::TxnId),
 }
 
 pub struct MoneyApp {
@@ -359,6 +361,12 @@ impl MoneyApp {
             Action::Convert => self.convert(),
             Action::EditMoney => self.edit_money = true,
             Action::Reminders => self.reminders = true,
+            Action::Reveal(acct, id) => {
+                if let Some(doc) = &self.doc {
+                    self.state.register.reveal(doc, acct, id);
+                    self.nav = Nav::Register(acct);
+                }
+            }
             Action::SaveAs => self.save_as(),
             Action::SetPassword => self.set_password = Some(SetPassword::default()),
             Action::Close => {
@@ -507,6 +515,7 @@ impl MoneyApp {
             (Nav::Accounts, "💳", crate::i18n::t("Accounts")),
             (Nav::Bills, "📅", crate::i18n::t("Bills & deposits")),
             (Nav::Forecast, "🧭", crate::i18n::t("Forecast")),
+            (Nav::Search, "🔍", crate::i18n::t("Find & replace")),
             (Nav::Budget, "🎯", crate::i18n::t("Budget")),
             (Nav::Reports, "📊", crate::i18n::t("Reports")),
             (Nav::Categories, "🗂", crate::i18n::t("Categories")),
@@ -595,7 +604,7 @@ impl MoneyApp {
 
 const BAD_PASSWORD: &str = "Incorrect password — please try again.";
 
-/// Developer aid: `MR_NAV=register:2` (or accounts, bills, forecast, budget, reports,
+/// Developer aid: `MR_NAV=register:2` (or accounts, bills, forecast, search, budget, reports,
 /// categories, payees, securities) selects the initial screen after a file loads.
 fn parse_nav(s: &str) -> Option<Nav> {
     let (name, arg) = s.split_once(':').map_or((s, None), |(a, b)| (a, Some(b)));
@@ -605,6 +614,7 @@ fn parse_nav(s: &str) -> Option<Nav> {
         "register" => Nav::Register(arg?.parse().ok()?),
         "bills" => Nav::Bills,
         "forecast" => Nav::Forecast,
+        "search" => Nav::Search,
         "budget" => Nav::Budget,
         "reports" => Nav::Reports,
         "categories" => Nav::Categories,

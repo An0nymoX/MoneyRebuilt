@@ -409,6 +409,49 @@ fn reminders_and_automatic_entries_when_a_file_opens() {
 }
 
 #[test]
+fn find_and_replace_across_accounts() {
+    let dir = temp_dir("search");
+    let mut b = two_accounts();
+    let (chk, sav) = (b.accounts[0].id, b.accounts[1].id);
+    let restaurants = cat(&b, "Alimentation : Restaurants");
+    let today = chrono::Local::now().date_naive();
+    for (acct, payee, units) in [(chk, "Carrefour", -45), (sav, "Carrefour Market", -30), (chk, "Boulangerie", -5)] {
+        let mut t = TxnInput::new(acct, today, Amount::from_units(units));
+        t.payee = payee.into();
+        t.target = Target::Category(restaurants);
+        b.add_transaction(&t).unwrap();
+    }
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Find & replace");
+    assert!(h.query_by_label("3 transactions found").is_some());
+    fill(&mut h, "Search text", "carrefour");
+    assert!(h.query_by_label("2 transactions found").is_some(), "found in both accounts");
+    click(&mut h, "Select all");
+    pick(&mut h, "New category", "Courses");
+    shot(&mut h, "search");
+    click(&mut h, "Apply to 2");
+    {
+        let b = book(&h);
+        let courses = cat(b, "Alimentation : Courses");
+        let by = |p: &str| b.transactions.iter().find(|t| b.payee_name(t.payee) == p).unwrap().category;
+        assert_eq!(by("Carrefour"), Some(courses));
+        assert_eq!(by("Carrefour Market"), Some(courses));
+        assert_eq!(by("Boulangerie"), Some(restaurants));
+    }
+    // One undo step restores both.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(book(&h).transactions.iter().all(|t| t.category == Some(restaurants)));
+    // Jump to a result in its register.
+    let first = h.get_all_by_label("Show in register").next().unwrap();
+    first.click();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::TextInput, "Payee").is_some(), "register form is visible");
+    assert_eq!(field(&h, "Payee").as_deref(), Some("Carrefour"));
+}
+
+#[test]
 fn budget_plan_and_categories() {
     let dir = temp_dir("budget");
     let path = save(&two_accounts(), &dir);
