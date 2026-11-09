@@ -29,16 +29,21 @@ impl Period {
 }
 
 pub fn month_end(d: NaiveDate) -> NaiveDate {
-    let (y, m) = if d.month() == 12 { (d.year() + 1, 1) } else { (d.year(), d.month() + 1) };
-    NaiveDate::from_ymd_opt(y, m, 1).expect("valid date").pred_opt().expect("valid date")
+    // The last representable month has no "next month": it ends at MAX.
+    d.with_day(1).and_then(|f| f.checked_add_months(chrono::Months::new(1))).and_then(|n| n.pred_opt()).unwrap_or(NaiveDate::MAX)
 }
 
+/// `d` moved by `n` months, the day kept or clamped to the month's end;
+/// `None` beyond the dates chrono can represent.
+pub fn checked_add_months(d: NaiveDate, n: i32) -> Option<NaiveDate> {
+    let m = chrono::Months::new(n.unsigned_abs());
+    if n >= 0 { d.checked_add_months(m) } else { d.checked_sub_months(m) }
+}
+
+/// Like [`checked_add_months`], saturating at the ends of the calendar
+/// (dates in a damaged file must not crash the app).
 pub fn add_months(d: NaiveDate, n: i32) -> NaiveDate {
-    let total = d.year() * 12 + d.month0() as i32 + n;
-    let (y, m0) = (total.div_euclid(12), total.rem_euclid(12) as u32);
-    let first = NaiveDate::from_ymd_opt(y, m0 + 1, 1).expect("valid date");
-    let last = month_end(first).day();
-    NaiveDate::from_ymd_opt(y, m0 + 1, d.day().min(last)).expect("valid date")
+    checked_add_months(d, n).unwrap_or(if n >= 0 { NaiveDate::MAX } else { NaiveDate::MIN })
 }
 
 /// Category-bearing lines of a transaction: the splits, or the whole amount.

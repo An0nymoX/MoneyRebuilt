@@ -813,7 +813,9 @@ impl Book {
             for _ in 0..2000 {
                 let s = &self.scheduled[self.schedule_index(id)?];
                 let (Some(days), Some(next)) = (s.auto_enter, s.next_date) else { break };
-                if s.finished || next - chrono::Duration::days(i64::from(days)) > today {
+                // The lead time comes from the file: never let it overflow a date.
+                let enter_on = next.checked_sub_days(chrono::Days::new(u64::from(days))).unwrap_or(NaiveDate::MIN);
+                if s.finished || enter_on > today {
                     break;
                 }
                 let input = self.next_occurrence_input(id)?;

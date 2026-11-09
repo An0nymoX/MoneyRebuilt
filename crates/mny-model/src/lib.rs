@@ -455,12 +455,12 @@ impl Frequency {
         let whole = count.fract().abs() < 1e-9;
         let months = |per: i32| -> Option<NaiveDate> {
             if whole {
-                Some(report::add_months(start, n * per * count as i32))
+                report::checked_add_months(start, n.checked_mul(per)?.checked_mul(count as i32)?)
             } else {
-                start.checked_add_signed(chrono::Duration::days((30.436_875 * per as f64 * count * n as f64).round() as i64))
+                start.checked_add_signed(chrono::Duration::try_days((30.436_875 * per as f64 * count * n as f64).round() as i64)?)
             }
         };
-        let days = |per: f64| start.checked_add_signed(chrono::Duration::days((per * count * n as f64).round() as i64));
+        let days = |per: f64| start.checked_add_signed(chrono::Duration::try_days((per * count * n as f64).round() as i64)?);
         match self.code {
             0 => None,
             1 => days(1.0),

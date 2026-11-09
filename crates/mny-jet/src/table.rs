@@ -321,7 +321,9 @@ impl Table {
     /// address index entries point at.
     pub fn rows_with_pos(&self, db: &Database) -> Result<Vec<((u32, u16), Row)>> {
         let s = &self.schema;
-        let mut out = Vec::with_capacity(s.row_count as usize);
+        // The stored count is only a hint: a damaged file must not make us
+        // reserve gigabytes up front.
+        let mut out = Vec::with_capacity((s.row_count as usize).min(1 << 16));
         for pg in self.data_pages(db)? {
             let p = db.page(pg)?;
             if p[0] != 0x01 || u32_at(p, 4) != s.tdef_page {
@@ -458,7 +460,8 @@ fn read_long_value(db: &Database, ty: ColumnType, b: &[u8]) -> Result<Value> {
         slot.bytes[..slot.bytes.len().min(len)].to_vec()
     } else {
         let mut ptr = u32_at(b, 4);
-        let mut buf = Vec::with_capacity(len);
+        // Grows with the segments actually read; `len` comes from the file.
+        let mut buf = Vec::with_capacity(len.min(1 << 20));
         let mut hops = 0;
         while ptr != 0 && buf.len() < len {
             let slot = db.row_at_pointer(ptr)?;

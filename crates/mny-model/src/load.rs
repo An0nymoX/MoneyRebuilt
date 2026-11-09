@@ -41,8 +41,9 @@ pub(crate) fn int(v: &Value, default: i32) -> i32 {
 /// right-aligned check number.
 pub(crate) fn check_number(raw: &str) -> String {
     let mut chars = raw.chars();
-    match (chars.next(), chars.next()) {
-        (Some(_), Some(' ')) => raw[1..].trim().to_string(),
+    // The prefix may be any character: slice after it, not after byte 1.
+    match (chars.next(), chars.clone().next()) {
+        (Some(_), Some(' ')) => chars.as_str().trim().to_string(),
         _ => raw.trim().to_string(),
     }
 }
@@ -441,4 +442,19 @@ pub(crate) fn loan_terms<'a>(get: impl Fn(&str) -> &'a Value) -> Option<loan::Lo
         interest_category: id(get("hcatInterest")),
         lent: get("fLent").as_bool(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_number;
+
+    #[test]
+    fn check_numbers() {
+        assert_eq!(check_number("0        6389"), "6389");
+        assert_eq!(check_number("6389"), "6389");
+        // A damaged file: a multi-byte prefix must not panic.
+        assert_eq!(check_number("\u{f530}   12"), "12");
+        assert_eq!(check_number("é"), "é");
+        assert_eq!(check_number(""), "");
+    }
 }
