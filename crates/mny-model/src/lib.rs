@@ -19,6 +19,7 @@ pub mod forecast;
 mod load;
 pub mod loan;
 pub mod mnysave;
+pub mod performance;
 pub mod report;
 pub mod search;
 pub mod store;

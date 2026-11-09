@@ -42,6 +42,11 @@ it into a MoneyRebuilt file (`.mrb`), or start a new file.
 * **Investments:** holdings, market value from stored prices, gain/loss;
   buy, sell, dividend, interest, reinvestment and share transfers through
   the account's cash; securities list with price history and price updates.
+* **Investment performance:** every position with its cost (lots, first in
+  first out), value, unrealized and realized gains, dividends and interest
+  (paid or reinvested) and annualized return (XIRR); lots and sales of a
+  position; realized gains and income per year; totals in the default
+  currency.
 * **Bills & deposits:** create and edit series (Money's frequencies, end
   after N payments or on a date), record the next occurrence (adjusting it if
   needed) or skip it. Series can be entered automatically N days before they

@@ -491,6 +491,51 @@ fn create_a_loan_and_record_a_payment() {
 }
 
 #[test]
+fn investment_performance() {
+    use mny_model::InvestAction::{Buy, Dividend, ReinvestDividend, Sell};
+    let dir = temp_dir("performance");
+    let mut b = two_accounts();
+    let inv = b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
+    let sec = b.add_security("Air Liquide", "AI").unwrap();
+    let d = |y, m, dd| chrono::NaiveDate::from_ymd_opt(y, m, dd).unwrap();
+    for (date, action, qty, price, fee) in [
+        (d(2020, 1, 1), Buy, 10.0, 100.0, 10),
+        (d(2021, 1, 1), Buy, 10.0, 120.0, 10),
+        (d(2021, 6, 30), Dividend, 1.0, 50.0, 0),
+        (d(2022, 1, 1), Sell, 15.0, 150.0, 10),
+        (d(2022, 6, 30), ReinvestDividend, 1.0, 130.0, 0),
+    ] {
+        let amount = (action == Dividend).then(|| Amount::from_units(50));
+        let t = mny_model::TradeInput {
+            account: inv,
+            date,
+            security: sec,
+            action,
+            quantity: qty,
+            price,
+            commission: Amount::from_units(fee),
+            amount,
+            category: None,
+            memo: String::new(),
+        };
+        b.add_trade(&t).unwrap();
+    }
+    b.set_price(sec, d(2023, 1, 1), 160.0).unwrap();
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Performance");
+    // Totals: 960 value, 225 unrealized, 625 realized, 180 income.
+    for v in ["960,00", "225,00", "625,00", "180,00"] {
+        assert!(h.query_all_by_label_contains(v).next().is_some(), "{v}");
+    }
+    click(&mut h, "Air Liquide");
+    assert!(h.query_by_label("Lots held (oldest sold first)").is_some());
+    // The sale: 2 240 received for 1 615 of lots.
+    assert!(h.query_all_by_label_contains("615,00").next().is_some());
+    shot(&mut h, "performance");
+}
+
+#[test]
 fn budget_plan_and_categories() {
     let dir = temp_dir("budget");
     let path = save(&two_accounts(), &dir);

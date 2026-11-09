@@ -521,6 +521,7 @@ impl MoneyApp {
             (Nav::Categories, "🗂", crate::i18n::t("Categories")),
             (Nav::Payees, "👥", crate::i18n::t("Payees")),
             (Nav::Securities, "📈", crate::i18n::t("Securities")),
+            (Nav::Performance, "💹", crate::i18n::t("Performance")),
         ];
         if doc.db.is_some() {
             items.push((Nav::Inspector, "🔬", crate::i18n::t("Data inspector")));
@@ -605,7 +606,7 @@ impl MoneyApp {
 const BAD_PASSWORD: &str = "Incorrect password — please try again.";
 
 /// Developer aid: `MR_NAV=register:2` (or accounts, bills, forecast, search, budget, reports,
-/// categories, payees, securities) selects the initial screen after a file loads.
+/// categories, payees, securities, performance) selects the initial screen after a file loads.
 fn parse_nav(s: &str) -> Option<Nav> {
     let (name, arg) = s.split_once(':').map_or((s, None), |(a, b)| (a, Some(b)));
     Some(match name {
@@ -620,6 +621,7 @@ fn parse_nav(s: &str) -> Option<Nav> {
         "categories" => Nav::Categories,
         "payees" => Nav::Payees,
         "securities" => Nav::Securities,
+        "performance" => Nav::Performance,
         "inspector" => Nav::Inspector,
         _ => return None,
     })

@@ -9,6 +9,7 @@ pub mod import;
 pub mod inspector;
 pub mod lists;
 pub mod loans;
+pub mod performance;
 pub mod register;
 pub mod reminders;
 pub mod reports;
@@ -37,6 +38,7 @@ pub enum Nav {
     Categories,
     Payees,
     Securities,
+    Performance,
     Inspector,
 }
 
@@ -51,6 +53,7 @@ pub struct State {
     pub forecast: forecast::ForecastState,
     pub search: search::SearchState,
     pub loans: loans::LoanState,
+    pub performance: performance::PerformanceState,
     pub lists: lists::ListsState,
     pub securities: securities::SecuritiesState,
     pub inspector: inspector::InspectorState,
@@ -71,6 +74,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, nav: Nav, state: &mut State) -> Option<A
         Nav::Categories => lists::categories(ui, doc, &mut state.lists),
         Nav::Payees => lists::payees(ui, doc, &mut state.lists),
         Nav::Securities => securities::show(ui, doc, &mut state.securities),
+        Nav::Performance => performance::show(ui, doc, &mut state.performance),
         Nav::Inspector => inspector::show(ui, doc, &mut state.inspector),
     }
 }
