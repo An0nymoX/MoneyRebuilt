@@ -87,6 +87,7 @@ Could not read {}: {} => Impossible de lire {} : {}
 Could not open {}: {} => Impossible d'ouvrir {} : {}
 Could not create {}: {} => Impossible de créer {} : {}
 Could not save {}: {} => Impossible d'enregistrer {} : {}
+the save stopped unexpectedly => l'enregistrement s'est arrêté de façon inattendue
 Could not back up {}: {} => Impossible de sauvegarder {} : {}
 Could not write {}: {} => Impossible d'écrire {} : {}
 Undone: {} => Annulé : {}

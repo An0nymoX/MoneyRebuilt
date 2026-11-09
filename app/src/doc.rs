@@ -2,6 +2,8 @@
 //! (editable, saved automatically, with undo/redo).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDate};
@@ -17,6 +19,11 @@ const UNDO_DEPTH: usize = 100;
 const SAVE_DELAY: Duration = Duration::from_millis(700);
 /// Backups kept next to a MoneyRebuilt file (one per opening).
 const BACKUPS: usize = 10;
+/// How often a running save is checked on.
+const SAVE_POLL: Duration = Duration::from_millis(50);
+
+/// What a background save gives back: the Money file as written, if any.
+type Saved = Result<Option<Arc<mny_jet::Database>>, String>;
 
 /// What an edit produced, so the screen can follow it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,8 +41,9 @@ struct Snapshot {
 
 pub struct Doc {
     pub path: PathBuf,
-    /// Decoded storage of a Money file, for the data inspector.
-    pub db: Option<mny_jet::Database>,
+    /// Decoded storage of a Money file, for the data inspector. Shared
+    /// with a save running in the background.
+    pub db: Option<Arc<mny_jet::Database>>,
     pub book: Book,
     pub fmt: Fmt,
     pub load_ms: f64,
@@ -50,12 +58,14 @@ pub struct Doc {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     save_due: Option<Instant>,
+    /// A save running in the background (one at a time).
+    saving: Option<JoinHandle<Saved>>,
     pub save_error: Option<String>,
     pub backup: Option<PathBuf>,
 }
 
 impl Doc {
-    fn with_book(path: &Path, book: Book, db: Option<mny_jet::Database>, editable: bool, load_ms: f64) -> Doc {
+    fn with_book(path: &Path, book: Book, db: Option<Arc<mny_jet::Database>>, editable: bool, load_ms: f64) -> Doc {
         let fmt = Fmt::from_lcid(book.info.lcid);
         let mut doc = Doc {
             path: path.to_path_buf(),
@@ -71,6 +81,7 @@ impl Doc {
             undo: Vec::new(),
             redo: Vec::new(),
             save_due: None,
+            saving: None,
             save_error: None,
             backup: None,
         };
@@ -83,7 +94,7 @@ impl Doc {
         let t0 = Instant::now();
         let db = mny_jet::Database::open(path, password)?;
         let book = Book::from_database(&db)?;
-        Ok(Doc::with_book(path, book, Some(db), false, t0.elapsed().as_secs_f64() * 1000.0))
+        Ok(Doc::with_book(path, book, Some(Arc::new(db)), false, t0.elapsed().as_secs_f64() * 1000.0))
     }
 
     /// For a Money file opened with a password: keeps a key derived from it
@@ -204,16 +215,21 @@ impl Doc {
     }
 
     pub fn has_unsaved(&self) -> bool {
-        self.save_due.is_some()
+        self.save_due.is_some() || self.saving.is_some()
     }
 
-    /// Saves if a save is due; returns how long until the next one.
+    /// Collects a finished save and starts one when due. Returns how long
+    /// until it should be called again.
     pub fn tick(&mut self) -> Option<Duration> {
+        self.finish_save(false);
+        if self.saving.is_some() {
+            return Some(SAVE_POLL);
+        }
         let due = self.save_due?;
         let now = Instant::now();
         if now >= due {
-            self.save_now();
-            None
+            self.start_save();
+            Some(SAVE_POLL)
         } else {
             Some(due - now)
         }
@@ -242,40 +258,76 @@ impl Doc {
         Ok(())
     }
 
-    /// Writes the book into the Money file (changed tables only, indexes
-    /// rebuilt, read back and checked before the file is replaced).
-    fn save_money(&mut self) -> Result<(), String> {
-        let db = self.db.as_ref().ok_or(crate::i18n::t("no Money file"))?;
-        let saved = mny_model::mnysave::save_to_money(db, &self.book).map_err(|e| e.to_string())?;
-        store::write_atomic(&self.path, saved.bytes()).map_err(|e| e.to_string())?;
-        self.db = Some(saved);
-        Ok(())
-    }
-
-    pub fn save_now(&mut self) {
-        if !self.editable || self.save_due.is_none() {
+    /// Writes a copy of the book on another thread, so that the window
+    /// stays responsive (writing a Money file takes a quarter of a second).
+    /// Edits made meanwhile are saved by the next one.
+    fn start_save(&mut self) {
+        if !self.editable || self.saving.is_some() {
             return;
         }
-        let result = if self.db.is_some() {
-            self.save_money()
-        } else {
-            store::save_sealed(&self.book, &self.path, self.sealer.as_ref()).map_err(|e| e.to_string())
+        let book = self.book.clone();
+        let path = self.path.clone();
+        let job: Box<dyn FnOnce() -> Saved + Send> = match &self.db {
+            // A Money file: changed tables only, indexes rebuilt, read back
+            // and checked before the file is replaced.
+            Some(db) => {
+                let db = Arc::clone(db);
+                Box::new(move || {
+                    let saved = mny_model::mnysave::save_to_money(&db, &book).map_err(|e| e.to_string())?;
+                    store::write_atomic(&path, saved.bytes()).map_err(|e| e.to_string())?;
+                    Ok(Some(Arc::new(saved)))
+                })
+            }
+            None => {
+                let sealer = self.sealer.clone();
+                Box::new(move || store::save_sealed(&book, &path, sealer.as_ref()).map(|()| None).map_err(|e| e.to_string()))
+            }
         };
-        match result {
-            Ok(()) => {
-                self.save_due = None;
+        self.save_due = None;
+        match std::thread::Builder::new().name("save".into()).spawn(job) {
+            Ok(handle) => self.saving = Some(handle),
+            Err(e) => self.save_failed(e.to_string()),
+        }
+    }
+
+    /// Collects the background save if it is over, or with `wait`, once it
+    /// is.
+    fn finish_save(&mut self, wait: bool) {
+        if !wait && self.saving.as_ref().is_some_and(|h| !h.is_finished()) {
+            return;
+        }
+        let Some(handle) = self.saving.take() else { return };
+        match handle.join() {
+            Ok(Ok(written)) => {
+                if written.is_some() {
+                    self.db = written;
+                }
                 self.save_error = None;
             }
-            Err(e) => {
-                // Keep the edits in memory and retry later.
-                self.save_error = Some(crate::trf!("Could not save {}: {e}", self.path.display()));
-                self.save_due = Some(Instant::now() + Duration::from_secs(10));
-            }
+            Ok(Err(e)) => self.save_failed(e),
+            Err(_) => self.save_failed(crate::i18n::t("the save stopped unexpectedly").into()),
+        }
+    }
+
+    fn save_failed(&mut self, e: String) {
+        // Keep the edits in memory and retry later.
+        self.save_error = Some(crate::trf!("Could not save {}: {e}", self.path.display()));
+        self.save_due.get_or_insert(Instant::now() + Duration::from_secs(10));
+    }
+
+    /// Saves now and waits until it is written: before closing.
+    pub fn save_now(&mut self) {
+        self.finish_save(true);
+        if self.editable && self.save_due.is_some() {
+            self.start_save();
+            self.finish_save(true);
         }
     }
 
     /// Writes a copy elsewhere and continues working on it.
     pub fn save_as(&mut self, path: &Path) -> Result<(), String> {
+        // A save still running would otherwise land after this one.
+        self.finish_save(true);
         store::save_sealed(&self.book, path, self.sealer.as_ref()).map_err(|e| e.to_string())?;
         self.path = path.to_path_buf();
         self.save_due = None;
@@ -288,6 +340,9 @@ impl Doc {
             Some(pw) => Some(Sealer::new(pw).map_err(|e| e.to_string())?),
             None => None,
         };
+        // A save still running would otherwise land after this one, with
+        // the old key.
+        self.finish_save(true);
         store::save_sealed(&self.book, &self.path, sealer.as_ref()).map_err(|e| e.to_string())?;
         // The backups follow, so that no earlier copy stays readable
         // without the new password.
@@ -321,6 +376,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn add_account(doc: &mut Doc, name: &str) {
+        let input = mny_model::AccountInput::new(name, mny_model::AccountKind::Bank);
+        doc.apply("account", |b| b.add_account(&input).map(Outcome::Account)).unwrap();
+    }
+
+    /// Ticks as the window does, without the autosave delay, until
+    /// everything is written.
+    fn settle(doc: &mut Doc) {
+        let start = Instant::now();
+        while doc.has_unsaved() {
+            doc.save_due = doc.save_due.map(|_| Instant::now());
+            doc.tick();
+            std::thread::sleep(Duration::from_millis(5));
+            assert!(start.elapsed() < Duration::from_secs(60), "save never finished");
+        }
+    }
+
+    #[test]
+    fn saves_in_the_background() {
+        let dir = temp_dir("background");
+        let path = dir.join("Finances.mrb");
+        drop(Doc::create(&path, Book::new_empty(0x040C), None).unwrap());
+        let mut doc = Doc::open_native(&path, None).unwrap();
+        add_account(&mut doc, "Compte courant");
+        doc.save_due = Some(Instant::now());
+        doc.tick();
+        assert!(doc.saving.is_some(), "the save runs on another thread");
+        // An edit made meanwhile is written by the next save.
+        add_account(&mut doc, "Livret A");
+        settle(&mut doc);
+        assert!(doc.save_error.is_none(), "{:?}", doc.save_error);
+        let names: Vec<String> = store::load(&path, None).unwrap().accounts.iter().map(|a| a.name.clone()).collect();
+        assert_eq!(names, ["Compte courant", "Livret A"]);
+        // Closing waits for a save in progress, then writes what is left.
+        add_account(&mut doc, "PEL");
+        doc.save_due = Some(Instant::now());
+        doc.tick();
+        add_account(&mut doc, "LDDS");
+        drop(doc);
+        assert_eq!(store::load(&path, None).unwrap().accounts.len(), 4);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn money_file_saves_in_the_background() {
+        let sample = Path::new(r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny");
+        if !sample.exists() {
+            return;
+        }
+        let dir = temp_dir("money");
+        let path = dir.join("sample.mny");
+        std::fs::copy(sample, &path).unwrap();
+        let mut doc = Doc::open_money(&path, None).unwrap();
+        doc.enable_money_editing().unwrap();
+        let before = Arc::clone(doc.db.as_ref().unwrap());
+        add_account(&mut doc, "Compte test");
+        settle(&mut doc);
+        assert!(doc.save_error.is_none(), "{:?}", doc.save_error);
+        assert!(!Arc::ptr_eq(&before, doc.db.as_ref().unwrap()), "the file as written replaces the one read");
+        let back = Book::from_database(&mny_jet::Database::open(&path, None).unwrap()).unwrap();
+        assert!(back.accounts.iter().any(|a| a.name == "Compte test"));
+        drop(doc);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
