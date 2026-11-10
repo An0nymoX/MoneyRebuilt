@@ -452,6 +452,50 @@ fn find_and_replace_across_accounts() {
 }
 
 #[test]
+fn report_category_shows_its_transactions() {
+    let dir = temp_dir("report_detail");
+    let mut b = two_accounts();
+    let (chk, sav) = (b.accounts[0].id, b.accounts[1].id);
+    let today = chrono::Local::now().date_naive();
+    let lines = [
+        ("Carrefour", -45, Target::Category(cat(&b, "Alimentation : Courses"))),
+        ("Banque", -8, Target::Category(cat(&b, "Frais bancaires : Intérêts payés"))),
+        ("Lidl", -30, Target::Category(cat(&b, "Alimentation : Courses"))),
+        ("Épargne", -100, Target::Transfer(sav)),
+        ("Pizzeria", -20, Target::Category(cat(&b, "Alimentation : Restaurants"))),
+    ];
+    for (payee, units, target) in lines {
+        let mut t = TxnInput::new(chk, today, Amount::from_units(units));
+        t.payee = payee.into();
+        t.target = target;
+        b.add_transaction(&t).unwrap();
+    }
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Reports");
+    assert!(h.query_by_label("Click a category to see its transactions.").is_some());
+    shot(&mut h, "report_chart");
+    // A category of the chart: its three lines, the subcategory of each.
+    click(&mut h, "Alimentation");
+    assert!(h.query_all_by_label_contains("3 line(s)").next().is_some());
+    for payee in ["Carrefour", "Lidl", "Pizzeria"] {
+        assert!(h.query_by_label(payee).is_some(), "{payee}");
+    }
+    assert!(h.query_by_label("Banque").is_none() && h.query_by_label("Épargne").is_none(), "other categories and transfers left out");
+    assert!(h.query_by_label("Restaurants").is_some(), "subcategories, without the parent repeated");
+    assert_eq!(h.query_all_by_label("Courses").count(), 2);
+    assert!(h.query_all_by_label_contains("95,00").next().is_some(), "the total");
+    shot(&mut h, "report_detail");
+    // Back to the chart, then to a transaction in its register.
+    click(&mut h, "← All categories");
+    assert!(h.query_by_label("Click a category to see its transactions.").is_some());
+    click(&mut h, "Alimentation");
+    h.get_all_by_label("Show in register").next().unwrap().click();
+    h.run();
+    assert_eq!(field(&h, "Payee").as_deref(), Some("Pizzeria"), "newest first");
+}
+
+#[test]
 fn create_a_loan_and_record_a_payment() {
     let dir = temp_dir("loan");
     let path = save(&two_accounts(), &dir);

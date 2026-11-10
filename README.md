@@ -80,6 +80,8 @@ it into a MoneyRebuilt file (`.mrb`), or start a new file.
   **Categories** (add, rename, move, hide, delete with reassignment) and
   **payees** (rename, merge, delete).
 * **Reports:** spending/income by category, income vs expenses, net worth.
+  Clicking a category (chart or list) shows the transactions behind it for
+  the period, as in Money; a click on one opens it in its register.
 * Multi-currency, using the exchange rates stored in the file; numbers and
   dates formatted for the file's locale (e.g. `1 428,07 €`, `26/07/2003`).
 * **French or English interface** (follows Windows; the FR/EN button

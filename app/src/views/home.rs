@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use chrono::{Datelike, Duration, NaiveDate};
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 use mny_model::report::{self, AccountFilter, Period, add_months, month_end};
-use mny_model::{AccountGroup, Amount, CategoryKind};
+use mny_model::{AccountGroup, Amount, CategoryId, CategoryKind};
 
 use crate::app::{Action, Doc};
 use crate::charts;
@@ -113,7 +113,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
                         cats = report::by_category(book, period, &AccountFilter::default(), CategoryKind::Expense, true);
                     }
                     section_title(ui, &crate::trf!("Spending — {}", fmt.month_year(period.start.year(), period.start.month())));
-                    spending_donut(ui, doc, &cats);
+                    spending_donut(ui, doc, &cats, false);
                 });
             },
         );
@@ -199,27 +199,45 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
     action
 }
 
-pub fn spending_donut(ui: &mut Ui, doc: &Doc, cats: &[report::CategoryTotal]) {
+/// Categories shown as their own slice; the rest make "Other".
+const DONUT_TOP: usize = 7;
+
+/// A slice of the spending donut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DonutSlice {
+    Category(Option<CategoryId>),
+    /// The smaller categories together.
+    Other,
+}
+
+/// The categories of the "Other" slice.
+pub fn other_categories(cats: &[report::CategoryTotal]) -> Vec<Option<CategoryId>> {
+    cats.iter().filter(|c| c.total.cents() > 0).skip(DONUT_TOP).map(|c| c.category).collect()
+}
+
+/// Draws the donut and its legend; returns the slice clicked, if `clickable`.
+pub fn spending_donut(ui: &mut Ui, doc: &Doc, cats: &[report::CategoryTotal], clickable: bool) -> Option<DonutSlice> {
     let p = pal(ui);
     let fmt = &doc.fmt;
     let sym = doc.default_sym();
     let positive: Vec<_> = cats.iter().filter(|c| c.total.cents() > 0).collect();
     let total: Amount = positive.iter().map(|c| c.total).sum();
     let mut slices: Vec<Slice> = Vec::new();
-    let top = 7;
-    for (i, c) in positive.iter().take(top).enumerate() {
+    for (i, c) in positive.iter().take(DONUT_TOP).enumerate() {
         slices.push(Slice { label: c.label.clone(), value: c.total.to_f64(), color: p.series[i % p.series.len()] });
     }
-    if positive.len() > top {
-        let rest: Amount = positive.iter().skip(top).map(|c| c.total).sum();
+    if positive.len() > DONUT_TOP {
+        let rest: Amount = positive.iter().skip(DONUT_TOP).map(|c| c.total).sum();
         slices.push(Slice { label: crate::i18n::t("Other").into(), value: rest.to_f64(), color: p.series[9] });
     }
     if slices.is_empty() {
         ui.label(weak(ui, crate::i18n::t("No spending recorded.")));
-        return;
+        return None;
     }
+    let mut picked = None;
     ui.horizontal_top(|ui| {
-        let hovered = widgets::donut(ui, &slices, 150.0, &fmt.compact(total.to_f64()), sym);
+        let (hovered, clicked) = widgets::donut(ui, &slices, 150.0, &fmt.compact(total.to_f64()), sym, clickable);
+        picked = clicked.map(|i| positive.get(i).filter(|_| i < DONUT_TOP).map_or(DonutSlice::Other, |c| DonutSlice::Category(c.category)));
         ui.add_space(8.0);
         ui.vertical(|ui| {
             for (i, s) in slices.iter().enumerate() {
@@ -228,4 +246,5 @@ pub fn spending_donut(ui: &mut Ui, doc: &Doc, cats: &[report::CategoryTotal]) {
             }
         });
     });
+    picked
 }

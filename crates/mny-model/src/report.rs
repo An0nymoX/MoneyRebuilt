@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDate};
 
-use crate::{AccountId, AccountKind, Amount, Book, Budget, CategoryId, CategoryKind, Transaction};
+use crate::{AccountId, AccountKind, Amount, Book, Budget, CategoryId, CategoryKind, PayeeId, Transaction, TxnId};
 
 /// Inclusive date range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,12 +49,22 @@ pub fn add_months(d: NaiveDate, n: i32) -> NaiveDate {
 /// Category-bearing lines of a transaction: the splits, or the whole amount.
 /// Transfers are not income or expense and are omitted.
 pub fn category_lines(t: &Transaction) -> Vec<(Option<CategoryId>, Amount)> {
+    lines_with_memo(t).into_iter().map(|(c, a, _)| (c, a)).collect()
+}
+
+/// [`category_lines`] with each line's memo (a split line's own, or else
+/// the transaction's).
+fn lines_with_memo(t: &Transaction) -> Vec<(Option<CategoryId>, Amount, &str)> {
     if t.is_split() {
-        t.splits.iter().filter(|s| s.transfer.is_none()).map(|s| (s.category, s.amount)).collect()
+        t.splits
+            .iter()
+            .filter(|s| s.transfer.is_none())
+            .map(|s| (s.category, s.amount, if s.memo.is_empty() { t.memo.as_str() } else { s.memo.as_str() }))
+            .collect()
     } else if t.transfer.is_some() || t.is_investment() {
         Vec::new()
     } else {
-        vec![(t.category, t.amount)]
+        vec![(t.category, t.amount, t.memo.as_str())]
     }
 }
 
@@ -86,22 +96,75 @@ pub struct CategoryTotal {
     pub count: usize,
 }
 
-/// Totals per category for one kind, optionally rolled up to top-level categories.
-pub fn by_category(book: &Book, period: Period, filter: &AccountFilter, kind: CategoryKind, rollup: bool) -> Vec<CategoryTotal> {
-    let mut acc: HashMap<Option<CategoryId>, (Amount, usize)> = HashMap::new();
+/// One line counted in a [`CategoryTotal`]: a transaction, or one line of
+/// a split.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CategoryLine {
+    /// The total it is counted in (a top-level category when grouped;
+    /// `None`: uncategorised).
+    pub key: Option<CategoryId>,
+    pub txn: TxnId,
+    pub date: NaiveDate,
+    pub account: AccountId,
+    pub payee: Option<PayeeId>,
+    /// The line's own category.
+    pub category: Option<CategoryId>,
+    pub memo: String,
+    /// As counted in the total: positive = spent (expenses) or received
+    /// (income).
+    pub amount: Amount,
+}
+
+/// Every income or expense line of `kind` in the period, with the total it
+/// belongs to: what [`by_category`] adds up and [`category_detail`] lists.
+fn counted_lines(book: &Book, period: Period, filter: &AccountFilter, kind: CategoryKind, rollup: bool) -> Vec<CategoryLine> {
+    let mut out = Vec::new();
     for t in book.transactions.iter().filter(|t| period.contains(t.date) && filter.includes(book, t.account)) {
-        for (cat, amt) in category_lines(t) {
+        for (cat, amt, memo) in lines_with_memo(t) {
             let k = cat.and_then(|c| book.category(c)).map(|c| c.kind);
             // Uncategorised lines are classified by sign.
             let line_kind = k.unwrap_or(if amt.is_negative() { CategoryKind::Expense } else { CategoryKind::Income });
             if line_kind != kind {
                 continue;
             }
-            let key = if rollup { cat.and_then(|c| book.top_category(c)).or(cat) } else { cat };
-            let e = acc.entry(key).or_default();
-            e.0 += if kind == CategoryKind::Expense { -amt } else { amt };
-            e.1 += 1;
+            out.push(CategoryLine {
+                key: if rollup { cat.and_then(|c| book.top_category(c)).or(cat) } else { cat },
+                txn: t.id,
+                date: t.date,
+                account: t.account,
+                payee: t.payee,
+                category: cat,
+                memo: memo.to_string(),
+                amount: if kind == CategoryKind::Expense { -amt } else { amt },
+            });
         }
+    }
+    out
+}
+
+/// The lines behind the totals of [`by_category`] for `keys` (`None`:
+/// uncategorised), newest first: what Money shows when a report's category
+/// is clicked.
+pub fn category_detail(
+    book: &Book,
+    period: Period,
+    filter: &AccountFilter,
+    kind: CategoryKind,
+    rollup: bool,
+    keys: &[Option<CategoryId>],
+) -> Vec<CategoryLine> {
+    let mut out: Vec<CategoryLine> = counted_lines(book, period, filter, kind, rollup).into_iter().filter(|l| keys.contains(&l.key)).collect();
+    out.sort_by(|a, b| b.date.cmp(&a.date).then(b.txn.cmp(&a.txn)));
+    out
+}
+
+/// Totals per category for one kind, optionally rolled up to top-level categories.
+pub fn by_category(book: &Book, period: Period, filter: &AccountFilter, kind: CategoryKind, rollup: bool) -> Vec<CategoryTotal> {
+    let mut acc: HashMap<Option<CategoryId>, (Amount, usize)> = HashMap::new();
+    for l in counted_lines(book, period, filter, kind, rollup) {
+        let e = acc.entry(l.key).or_default();
+        e.0 += l.amount;
+        e.1 += 1;
     }
     let mut out: Vec<CategoryTotal> = acc
         .into_iter()

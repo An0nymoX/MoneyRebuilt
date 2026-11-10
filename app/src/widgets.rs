@@ -83,9 +83,11 @@ pub struct Slice {
 }
 
 /// Donut chart. Returns the index of the hovered slice.
-pub fn donut(ui: &mut Ui, slices: &[Slice], diameter: f32, center_text: &str, center_sub: &str) -> Option<usize> {
+/// Draws a donut chart; returns the slice under the pointer and, when
+/// `clickable`, the slice clicked.
+pub fn donut(ui: &mut Ui, slices: &[Slice], diameter: f32, center_text: &str, center_sub: &str, clickable: bool) -> (Option<usize>, Option<usize>) {
     let p = pal(ui);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(diameter), if clickable { Sense::click() } else { Sense::hover() });
     let total: f64 = slices.iter().map(|s| s.value.max(0.0)).sum();
     let c = rect.center();
     let r_out = diameter / 2.0 - 2.0;
@@ -130,7 +132,10 @@ pub fn donut(ui: &mut Ui, slices: &[Slice], diameter: f32, center_text: &str, ce
     let painter = ui.painter();
     painter.text(c - egui::vec2(0.0, 8.0), Align2::CENTER_CENTER, center_text, FontId::proportional(17.0), p.text);
     painter.text(c + egui::vec2(0.0, 12.0), Align2::CENTER_CENTER, center_sub, FontId::proportional(11.5), p.weak);
-    hover_idx
+    if clickable && hover_idx.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    (hover_idx, hover_idx.filter(|_| resp.clicked()))
 }
 
 fn arc_band(ui: &Ui, c: Pos2, r0: f32, r1: f32, a0: f32, a1: f32, color: Color32) {
