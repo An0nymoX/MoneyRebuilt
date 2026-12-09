@@ -177,3 +177,21 @@ contains no Microsoft code or assets.
 1. Loan amortisation schedules and the loan wizard.
 2. Saving large Money files in the background (a save takes ~0.25 s for 6 000
    transactions).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT), at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in this project by you, as defined in the Apache-2.0 license,
+shall be dual licensed as above, without any additional terms or conditions.
+
+## Disclaimer
+
+MoneyRebuilt is an independent project. It is not affiliated with, endorsed
+by or sponsored by Microsoft Corporation. Microsoft and Microsoft Money are
+trademarks of Microsoft Corporation, used here only to name the file format
+MoneyRebuilt reads. The file format was recovered for interoperability, so that
+people can keep using their own data; MoneyRebuilt contains no Microsoft code
+or assets.
