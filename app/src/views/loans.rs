@@ -43,7 +43,7 @@ impl LoanDialog {
     pub fn new(doc: &Doc) -> Self {
         let book = &doc.book;
         let start = doc.as_of;
-        let pay_from = book.accounts.iter().find(|a| !a.closed && a.kind == AccountKind::Bank).map(|a| a.id);
+        let pay_from = book.accounts().iter().find(|a| !a.closed && a.kind == AccountKind::Bank).map(|a| a.id);
         LoanDialog {
             editing: None,
             name: String::new(),
@@ -66,7 +66,7 @@ impl LoanDialog {
         let a = book.account(acct)?;
         let t = a.loan.as_ref()?;
         let st = book.loan_status(acct, doc.as_of)?;
-        let series = st.series.and_then(|s| book.scheduled.iter().find(|x| x.id == s));
+        let series = st.series.and_then(|s| book.scheduled_by_id(s));
         Some(LoanDialog {
             editing: Some(acct),
             name: a.name.clone(),
@@ -120,7 +120,7 @@ impl LoanDialog {
 fn interest_category(doc: &Doc) -> Option<CategoryId> {
     let book = &doc.book;
     let mut best: Option<(i32, CategoryId)> = None;
-    for c in book.categories.iter().filter(|c| c.kind == CategoryKind::Expense && !c.hidden) {
+    for c in book.categories().iter().filter(|c| c.kind == CategoryKind::Expense && !c.hidden) {
         let path = forms::fold(&book.category_path(c.id));
         let name = forms::fold(&c.name);
         let score = match (
@@ -153,7 +153,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct: AccountId, st: &mut LoanState) -> 
             return None;
         };
         let t = &status.terms;
-        let lender = status.series.and_then(|s| book.scheduled.iter().find(|x| x.id == s)).map(|s| book.payee_name(s.template.payee).to_string());
+        let lender = status.series.and_then(|s| book.scheduled_by_id(s)).map(|s| book.payee_name(s.template.payee).to_string());
         let subtitle = match &lender {
             Some(l) if !l.is_empty() => crate::trf!("Loan from {} · {} at {}", l, fmt.money(status.principal, sym), fmt.percent(t.rate, 2)),
             _ => crate::trf!("Loan of {} at {}", fmt.money(status.principal, sym), fmt.percent(t.rate, 2)),

@@ -950,7 +950,7 @@ impl MoneyApp {
     fn auto_enter(&mut self) {
         let Some(doc) = &mut self.doc else { return };
         let today = doc.as_of;
-        let pending = doc.book.scheduled.iter().any(|s| {
+        let pending = doc.book.scheduled().iter().any(|s| {
             s.auto_enter.is_some_and(|n| s.due_by(today.checked_add_days(chrono::Days::new(u64::from(n))).unwrap_or(chrono::NaiveDate::MAX)))
         });
         if !doc.editable || !pending {

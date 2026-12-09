@@ -218,7 +218,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut SearchState) -> Option<Action> 
 /// Sum of the results when they share the default currency.
 fn total(doc: &Doc, ids: &[TxnId]) -> Option<Amount> {
     let book = &doc.book;
-    let default = book.info.default_currency;
+    let default = book.info().default_currency;
     let mut sum = Amount::ZERO;
     for id in ids {
         let t = book.txn(*id)?;
@@ -244,7 +244,7 @@ fn filters(ui: &mut Ui, doc: &Doc, st: &mut SearchState) {
             let acct = st.account.and_then(|a| book.account(a)).map_or(crate::i18n::t("All accounts"), |a| a.name.as_str());
             forms::combo(ui, "search_account", crate::i18n::t("Account"), acct, 180.0, |ui| {
                 ui.selectable_value(&mut st.account, None, crate::i18n::t("All accounts"));
-                for a in &book.accounts {
+                for a in book.accounts() {
                     ui.selectable_value(&mut st.account, Some(a.id), &a.name);
                 }
             });
@@ -276,7 +276,7 @@ fn filters(ui: &mut Ui, doc: &Doc, st: &mut SearchState) {
                 st.category = v;
             }
             let mut payees = vec![Choice::new(None, crate::i18n::t("Any payee"))];
-            payees.extend(book.payees.iter().map(|p| Choice::new(Some(p.id), p.name.clone())));
+            payees.extend(book.payees().iter().map(|p| Choice::new(Some(p.id), p.name.clone())));
             let payee = st.payee.and_then(|p| book.payee(p)).map_or(crate::i18n::t("Any payee"), |p| p.name.as_str());
             if let Some(v) = forms::picker(ui, "search_payee", crate::i18n::t("Payee"), payee, &payees, 180.0) {
                 st.payee = v;

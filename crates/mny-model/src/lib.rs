@@ -27,6 +27,7 @@ pub mod search;
 pub mod store;
 
 pub use amount::Amount;
+pub use category_tree::{Rollup, category_lines};
 pub use chrono::NaiveDate;
 pub use edit::{AccountInput, EditError, LineInput, ScheduleEnd, ScheduleInput, Target, TradeInput, TxnInput};
 pub use load::LoadError;
@@ -620,6 +621,10 @@ impl Book {
         self.next_txn_id = self.next_txn_id.max(max + 1);
     }
 
+    /// File-level settings: default currency, language, active budget.
+    pub fn info(&self) -> &FileInfo {
+        &self.info
+    }
     pub fn accounts(&self) -> &[Account] {
         &self.accounts
     }
