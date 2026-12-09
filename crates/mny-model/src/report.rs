@@ -28,6 +28,43 @@ impl Period {
     }
 }
 
+/// A named [`Period`] relative to the as-of date, with one meaning per label
+/// on every screen. Screens offer the subset they want.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeriodPreset {
+    ThisMonth,
+    LastMonth,
+    ThisYear,
+    YearToDate,
+    LastYear,
+    Last12Months,
+    /// From the first transaction to the last one or `as_of`, whichever is
+    /// later; this year on a Book without transactions.
+    AllDates,
+}
+
+impl PeriodPreset {
+    /// The [`Period`] this preset covers as of `as_of`.
+    pub fn period(self, as_of: NaiveDate, book: &Book) -> Period {
+        let first_of_month = as_of.with_day(1).unwrap_or(as_of);
+        match self {
+            Self::ThisMonth => Period::month(as_of.year(), as_of.month()),
+            Self::LastMonth => {
+                let d = add_months(first_of_month, -1);
+                Period::month(d.year(), d.month())
+            }
+            Self::ThisYear => Period::year(as_of.year()),
+            Self::YearToDate => Period { start: Period::year(as_of.year()).start, end: as_of },
+            Self::LastYear => Period::year(as_of.year() - 1),
+            Self::Last12Months => Period { start: add_months(first_of_month, -11), end: month_end(as_of) },
+            Self::AllDates => match book.date_range() {
+                Some((first, last)) => Period { start: first, end: last.max(as_of) },
+                None => Period::year(as_of.year()),
+            },
+        }
+    }
+}
+
 pub fn month_end(d: NaiveDate) -> NaiveDate {
     // The last representable month has no "next month": it ends at MAX.
     d.with_day(1).and_then(|f| f.checked_add_months(chrono::Months::new(1))).and_then(|n| n.pred_opt()).unwrap_or(NaiveDate::MAX)
@@ -240,7 +277,7 @@ pub fn net_worth_series(book: &Book, period: Period, currency: Option<crate::Cur
         let invested: Amount = positions
             .iter()
             .map(|(&sec, &(qty, cost))| match book.price_on(sec, d) {
-                Some(px) => Amount((qty * px * Amount::SCALE as f64).round() as i64),
+                Some(px) => Amount::of_shares(qty, px),
                 None => cost,
             })
             .sum();

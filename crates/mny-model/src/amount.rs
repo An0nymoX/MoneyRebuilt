@@ -17,6 +17,13 @@ impl Amount {
         Amount(units * Self::SCALE)
     }
 
+    /// The amount for `quantity` shares at `price` each, rounded to the
+    /// nearest ten-thousandth (half away from zero). The one rounding rule
+    /// for every share value, in the model, the screens and the charts.
+    pub fn of_shares(quantity: f64, price: f64) -> Self {
+        Amount((quantity * price * Self::SCALE as f64).round() as i64)
+    }
+
     /// Parses a user-typed amount such as `-1 234,56`, `1,234.56` or `12`.
     pub fn parse(s: &str) -> Option<Amount> {
         let mut t: String = s.chars().filter(|c| !c.is_whitespace() && *c != '\u{a0}' && *c != '\u{202f}').collect();

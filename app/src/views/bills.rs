@@ -18,32 +18,13 @@ pub struct BillsState {
     record: Option<RecordDialog>,
 }
 
-/// Frequencies offered when creating a series: (label, code, multiplier).
+/// Frequencies offered when creating a series: (code, multiplier).
 /// Money's bill wizard offers, in this order: once, daily, weekly, every 2
 /// weeks, twice a month, every 4 weeks, monthly, every 2 months, quarterly,
 /// every 4 months, every 6 months, yearly, every 2 years (rcmpbllwzrd.dll).
 /// All but "twice a month" are a unit with a multiplier (`frq`, `cFrqInst`).
-const FREQUENCIES: [(&str, i32, f64); 12] = [
-    ("Once", 0, 1.0),
-    ("Daily", 1, 1.0),
-    ("Weekly", 2, 1.0),
-    ("Every 2 weeks", 2, 2.0),
-    ("Every 4 weeks", 2, 4.0),
-    ("Monthly", 3, 1.0),
-    ("Every 2 months", 3, 2.0),
-    ("Quarterly", 4, 1.0),
-    ("Every 4 months", 3, 4.0),
-    ("Every 6 months", 3, 6.0),
-    ("Yearly", 5, 1.0),
-    ("Every 2 years", 5, 2.0),
-];
-
-fn frequency_label(f: Frequency) -> String {
-    FREQUENCIES
-        .iter()
-        .find(|(_, c, n)| *c == f.code && (*n - f.count).abs() < 1e-9)
-        .map_or_else(|| crate::trf!("every {} × {}", f.count, f.label()), |(l, _, _)| crate::i18n::t(l).to_string())
-}
+const FREQUENCIES: [(i32, f64); 12] =
+    [(0, 1.0), (1, 1.0), (2, 1.0), (2, 2.0), (2, 4.0), (3, 1.0), (3, 2.0), (4, 1.0), (3, 4.0), (3, 6.0), (5, 1.0), (5, 2.0)];
 
 #[derive(Clone, Copy, PartialEq)]
 enum EndKind {
@@ -69,7 +50,7 @@ struct SeriesDialog {
 
 impl SeriesDialog {
     fn new(doc: &Doc) -> Option<Self> {
-        let account = doc.book.accounts.iter().find(|a| !a.closed && a.kind != mny_model::AccountKind::Investment)?.id;
+        let account = doc.book.transfer_accounts().first()?.id;
         let start = doc.as_of;
         Some(SeriesDialog {
             editing: None,
@@ -274,11 +255,11 @@ fn table(ui: &mut Ui, doc: &Doc, id: &str, rows: &[&Scheduled], active: bool, ac
             ui.label(crate::i18n::tr_dyn(&book.category_label(t)));
             match s.auto_enter {
                 Some(n) => {
-                    ui.label(weak(ui, crate::trf!("{} · automatic", frequency_label(s.frequency))))
+                    ui.label(weak(ui, crate::trf!("{} · automatic", forms::frequency_label(s.frequency))))
                         .on_hover_text(crate::trf!("Entered in the register automatically {} day(s) before it is due", n));
                 }
                 None => {
-                    ui.label(weak(ui, frequency_label(s.frequency)));
+                    ui.label(weak(ui, forms::frequency_label(s.frequency)));
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(money_rich(p, fmt, t.amount, doc.sym(t.account))));
@@ -338,10 +319,10 @@ fn series_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut BillsState) -> Opt
             ui.add_space(4.0);
             egui::Grid::new("series_grid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 ui.label(weak(ui, crate::i18n::t("Frequency")));
-                forms::combo(ui, "series_freq", crate::i18n::t("Frequency"), frequency_label(d.frequency), 180.0, |ui| {
-                    for (label, code, count) in FREQUENCIES {
+                forms::combo(ui, "series_freq", crate::i18n::t("Frequency"), forms::frequency_label(d.frequency), 180.0, |ui| {
+                    for (code, count) in FREQUENCIES {
                         let f = Frequency { code, count };
-                        if ui.selectable_label(d.frequency == f, crate::i18n::t(label)).clicked() {
+                        if ui.selectable_label(d.frequency == f, forms::frequency_label(f)).clicked() {
                             d.frequency = f;
                         }
                     }

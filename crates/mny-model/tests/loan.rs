@@ -1,19 +1,12 @@
 //! Loans: Money's terms, amortization, and the principal/interest split of
 //! each payment.
 
+mod common;
+
+use common::{cents, d, sample_db};
 use mny_model::loan::{LoanInput, LoanTerms, amortize, payment_for};
 use mny_model::mnysave::save_to_money;
-use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, Frequency, NaiveDate, Target};
-
-const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-
-fn cents(c: i64) -> Amount {
-    Amount(c * Amount::SCALE / 100)
-}
+use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, Frequency, Target};
 
 fn terms(rate: f64, payments: i32, payment: Amount, interest: Option<i32>) -> LoanTerms {
     LoanTerms {
@@ -119,11 +112,9 @@ fn a_new_loan_splits_each_payment() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn money_loans_are_read_split_and_written() {
-    if !std::path::Path::new(SAMPLE).exists() {
-        return;
-    }
-    let db = mny_jet::Database::open(SAMPLE, None).unwrap();
+    let db = sample_db();
     let mut book = Book::from_database(&db).unwrap();
     let car = book.accounts.iter().find(|a| a.name == "Crédit Auto").unwrap().id;
     let t = book.account(car).unwrap().loan.clone().unwrap();

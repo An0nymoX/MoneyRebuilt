@@ -1,11 +1,10 @@
 //! The category tree: ancestors, Category path, top category, subtree, roots,
 //! display order, and finding a category by its Category path.
 
-use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, LineInput, NaiveDate, Rollup, Target, TxnInput, category_lines};
+mod common;
 
-fn cat(b: &Book, path: &str) -> i32 {
-    b.category_from_path(path).unwrap_or_else(|| panic!("category {path}"))
-}
+use common::{cat, d, eur as u};
+use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, LineInput, Rollup, Target, TxnInput, category_lines};
 
 /// A French book with a third level under "Alimentation : Courses".
 fn setup() -> (Book, i32) {
@@ -98,14 +97,6 @@ fn an_uncategorised_line_counts_as_income_when_positive_and_expense_when_negativ
     assert_eq!(b.line_kind(None, Amount::from_units(-20)), CategoryKind::Expense);
     // A categorised line counts on its category's side, whatever its sign.
     assert_eq!(b.line_kind(Some(cat(&b, "Alimentation")), Amount::from_units(5)), CategoryKind::Expense);
-}
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-
-fn u(n: i64) -> Amount {
-    Amount::from_units(n)
 }
 
 #[test]

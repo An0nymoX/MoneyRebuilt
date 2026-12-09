@@ -1,11 +1,10 @@
 //! Cash-flow forecast.
 
+mod common;
+
+use common::d;
 use mny_model::forecast::{default_accounts, forecast};
 use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, NaiveDate, ScheduleEnd, ScheduleInput, Target, TxnInput};
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
 
 fn bill(book: &mut Book, account: i32, start: NaiveDate, units: i64, payee: &str, target: Target, end: ScheduleEnd) {
     let mut t = TxnInput::new(account, start, Amount::from_units(units));

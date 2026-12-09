@@ -422,11 +422,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs Money 2005 sample.mny"]
     fn money_file_saves_in_the_background() {
         let sample = Path::new(r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny");
-        if !sample.exists() {
-            return;
-        }
         let dir = temp_dir("money");
         let path = dir.join("sample.mny");
         std::fs::copy(sample, &path).unwrap();
