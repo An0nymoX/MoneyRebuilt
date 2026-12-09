@@ -686,11 +686,9 @@ fn buy_and_sell_in_an_investment_account() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn edit_a_money_file_in_place() {
     let sample = std::path::Path::new(r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny");
-    if !sample.exists() {
-        return;
-    }
     let dir = temp_dir("mny-direct");
     let path = dir.join("money.mny");
     std::fs::copy(sample, &path).unwrap();

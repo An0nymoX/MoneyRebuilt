@@ -1,17 +1,15 @@
-//! Writer round trip on Money 2005's sample file (skipped if absent):
-//! every table is re-encoded through `Builder`, written, re-read, and must
-//! come back value-for-value identical.
+//! Writer round trip on Money 2005's sample file (run with
+//! `--include-ignored` where Money is installed): every table is re-encoded
+//! through `Builder`, written, re-read, and must come back value-for-value
+//! identical.
 
 use mny_jet::{Database, Value};
 
 const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn every_table_round_trips() {
-    if !std::path::Path::new(SAMPLE).exists() {
-        eprintln!("sample.mny not found; skipping");
-        return;
-    }
     let db = Database::open(SAMPLE, None).unwrap();
     let mut b = db.builder().unwrap();
     let mut originals = Vec::new();
@@ -47,10 +45,8 @@ fn every_table_round_trips() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn the_sample_itself_verifies() {
-    if !std::path::Path::new(SAMPLE).exists() {
-        return;
-    }
     let db = Database::open(SAMPLE, None).unwrap();
     let problems = db.verify().unwrap();
     assert!(problems.is_empty(), "{problems:?}");

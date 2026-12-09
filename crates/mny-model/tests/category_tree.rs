@@ -1,11 +1,10 @@
 //! The category tree: ancestors, Category path, top category, subtree, roots,
 //! display order, and finding a category by its Category path.
 
-use mny_model::{Book, CategoryKind};
+mod common;
 
-fn cat(b: &Book, path: &str) -> i32 {
-    b.category_from_path(path).unwrap_or_else(|| panic!("category {path}"))
-}
+use common::cat;
+use mny_model::{Book, CategoryKind};
 
 /// A French book with a third level under "Alimentation : Courses".
 fn setup() -> (Book, i32) {

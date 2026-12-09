@@ -92,7 +92,7 @@ impl AccountGroup {
     pub const ALL: [AccountGroup; 6] = [Self::Banking, Self::Credit, Self::Investments, Self::Assets, Self::Liabilities, Self::Other];
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Account {
     pub id: AccountId,
     pub name: String,
@@ -127,7 +127,7 @@ pub enum CategoryKind {
     Expense,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Category {
     pub id: CategoryId,
     pub name: String,
@@ -138,14 +138,14 @@ pub struct Category {
     pub tax_related: bool,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Payee {
     pub id: PayeeId,
     pub name: String,
     pub hidden: bool,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Currency {
     pub id: CurrencyId,
     pub name: String,
@@ -205,7 +205,7 @@ impl Status {
 }
 
 /// One line of a split transaction.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Split {
     pub id: TxnId,
     pub category: Option<CategoryId>,
@@ -274,7 +274,7 @@ impl InvestAction {
 }
 
 /// Trade details from `TRN_INV`.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq)]
 pub struct Trade {
     pub action: InvestAction,
     pub quantity: f64,
@@ -282,7 +282,7 @@ pub struct Trade {
     pub commission: Amount,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Transaction {
     pub trade: Option<Trade>,
     pub id: TxnId,
@@ -323,7 +323,7 @@ impl Transaction {
 /// Money anchors a series on its first occurrence (`BILL.dt`) and records
 /// progress as the index of the next unpaid occurrence (`iinstNextUnpaid`),
 /// so the next due date is `dt` advanced by that many periods.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Scheduled {
     pub id: i32,
     pub template: Transaction,
@@ -492,7 +492,7 @@ impl Frequency {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct BudgetItem {
     pub category: Option<CategoryId>,
     pub name: String,
@@ -512,7 +512,7 @@ impl BudgetItem {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Budget {
     pub id: i32,
     /// Stored name; often empty in Money files.
@@ -545,7 +545,7 @@ impl Book {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Security {
     pub id: SecurityId,
     pub name: String,
@@ -553,7 +553,7 @@ pub struct Security {
 }
 
 /// File-level settings from the `DHD` table.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Default)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Default, PartialEq)]
 pub struct FileInfo {
     pub default_currency: Option<CurrencyId>,
     pub lcid: Option<i32>,
