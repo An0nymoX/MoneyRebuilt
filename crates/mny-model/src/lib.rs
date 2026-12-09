@@ -23,6 +23,7 @@ pub mod mnysave;
 pub mod money;
 pub mod net_worth;
 pub mod performance;
+pub mod reconcile;
 pub mod report;
 pub mod search;
 pub mod store;
