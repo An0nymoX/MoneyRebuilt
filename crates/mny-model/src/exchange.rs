@@ -234,19 +234,6 @@ pub struct ImportRow {
 }
 
 impl Book {
-    /// Finds a category from a QIF path such as `Food:Groceries`
-    /// (case- and accent-insensitive; ` : ` or `:` separators).
-    pub fn category_from_path(&self, path: &str) -> Option<CategoryId> {
-        let want: Vec<String> = path.split(':').map(|p| fold(p.trim())).filter(|p| !p.is_empty()).collect();
-        if want.is_empty() {
-            return None;
-        }
-        self.categories.iter().filter(|c| c.level > 0).find_map(|c| {
-            let have: Vec<String> = self.category_path(c.id).split(':').map(|p| fold(p.trim())).collect();
-            (have == want).then_some(c.id)
-        })
-    }
-
     fn account_by_name(&self, name: &str) -> Option<AccountId> {
         let n = fold(name.trim());
         self.accounts.iter().find(|a| fold(&a.name) == n).map(|a| a.id)
