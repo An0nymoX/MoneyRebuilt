@@ -61,7 +61,7 @@ pub struct State {
 
 pub fn show(ui: &mut Ui, doc: &mut Doc, nav: Nav, state: &mut State) -> Option<Action> {
     match nav {
-        Nav::Home if doc.book.accounts.is_empty() => empty_file(ui),
+        Nav::Home if doc.book.accounts().is_empty() => empty_file(ui),
         Nav::Home => home::show(ui, doc),
         Nav::Accounts => accounts::show(ui, doc, &mut state.accounts),
         Nav::Register(id) => register::show(ui, doc, id, &mut state.register),

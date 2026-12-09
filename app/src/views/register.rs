@@ -200,7 +200,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         let rows = all
             .into_iter()
             .filter(|(i, _)| {
-                let t = &book.transactions[*i];
+                let t = &book.transactions()[*i];
                 range.contains(t.date) && matches(doc, t, &needle)
             })
             .collect();
@@ -222,7 +222,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     let table_h = (ui.available_height() - below - 94.0).max(140.0); // card margins, header row, footer
     let scroll_to_end = st.scrolled_for != Some(acct_id);
     st.scrolled_for = Some(acct_id);
-    let scroll_row = st.scroll_to.take().and_then(|id| cache.rows.iter().position(|(i, _)| book.transactions[*i].id == id));
+    let scroll_row = st.scroll_to.take().and_then(|id| cache.rows.iter().position(|(i, _)| book.transactions()[*i].id == id));
 
     card(ui, |ui| {
         ui.set_min_width(ui.available_width());
@@ -279,7 +279,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         .body(|body| {
             body.rows(24.0, cache.rows.len(), |mut row| {
                 let (idx, bal) = cache.rows[row.index()];
-                let t = &book.transactions[idx];
+                let t = &book.transactions()[idx];
                 row.set_selected(st.selected == Some(t.id));
                 for c in &cols {
                     row.col(|ui| {
@@ -1199,7 +1199,7 @@ fn trade_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut RegisterState) -> O
                 ui.end_row();
                 ui.label(weak(ui, crate::i18n::t("Security")));
                 ui.horizontal(|ui| {
-                    let mut secs: Vec<_> = book.securities.iter().collect();
+                    let mut secs: Vec<_> = book.securities().iter().collect();
                     secs.sort_by_key(|s| s.name.to_lowercase());
                     let text = book.security(f.security).map_or(crate::i18n::t("New security…").to_string(), |s| s.name.clone());
                     forms::combo(ui, "trade_sec", crate::i18n::t("Security"), text, 220.0, |ui| {

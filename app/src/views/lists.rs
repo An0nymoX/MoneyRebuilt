@@ -54,11 +54,11 @@ pub fn categories(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Act
         let fmt = &doc.fmt;
         let p = pal(ui);
         let sym = doc.default_sym();
-        header(ui, crate::i18n::t("Categories"), &crate::trf!("{} categories", book.categories.iter().filter(|c| c.level > 0).count()));
+        header(ui, crate::i18n::t("Categories"), &crate::trf!("{} categories", book.categories().iter().filter(|c| c.level > 0).count()));
 
         // All-time totals, rolled up the tree.
         let mut own: HashMap<CategoryId, (Amount, usize)> = HashMap::new();
-        for t in &book.transactions {
+        for t in book.transactions() {
             for (c, a) in category_lines(t) {
                 if let Some(c) = c {
                     let e = own.entry(c).or_default();
@@ -308,10 +308,10 @@ pub fn payees(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Action>
         let fmt = &doc.fmt;
         let p = pal(ui);
         let sym = doc.default_sym();
-        header(ui, crate::i18n::t("Payees"), &crate::trf!("{} payees", book.payees.len()));
+        header(ui, crate::i18n::t("Payees"), &crate::trf!("{} payees", book.payees().len()));
 
         let mut stats: HashMap<PayeeId, (Amount, usize, NaiveDate)> = HashMap::new();
-        for t in &book.transactions {
+        for t in book.transactions() {
             if let Some(pid) = t.payee {
                 let e = stats.entry(pid).or_insert((Amount::ZERO, 0, t.date));
                 e.0 += t.amount;
@@ -324,7 +324,7 @@ pub fn payees(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Action>
         ui.add_space(8.0);
         let needle = forms::fold(st.payee_filter.trim());
         let mut rows: Vec<_> = book
-            .payees
+            .payees()
             .iter()
             .filter(|py| needle.is_empty() || forms::fold(&py.name).contains(&needle))
             .map(|py| (py, stats.get(&py.id).copied()))
@@ -403,7 +403,7 @@ fn payee_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut ListsState) {
                 PayeeMode::Merge(into) => {
                     ui.label(crate::trf!("Every transaction of “{old}” will use the payee you choose; “{old}” is then removed."));
                     ui.add_space(6.0);
-                    let choices: Vec<_> = book.payees.iter().filter(|p| p.id != d.id).map(|p| forms::Choice::new(p.id, p.name.clone())).collect();
+                    let choices: Vec<_> = book.payees().iter().filter(|p| p.id != d.id).map(|p| forms::Choice::new(p.id, p.name.clone())).collect();
                     let text = into.map_or(crate::i18n::t("choose…").to_string(), |i| book.payee_name(Some(i)).to_string());
                     if let Some(i) = forms::picker(ui, "payee_merge", crate::i18n::t("Merge into"), &text, &choices, 360.0) {
                         *into = Some(i);

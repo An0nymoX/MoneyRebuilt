@@ -656,6 +656,10 @@ impl Book {
         self.next_txn_id = self.next_txn_id.max(max + 1);
     }
 
+    /// File-level settings: default currency, language, active budget.
+    pub fn info(&self) -> &FileInfo {
+        &self.info
+    }
     pub fn accounts(&self) -> &[Account] {
         &self.accounts
     }
