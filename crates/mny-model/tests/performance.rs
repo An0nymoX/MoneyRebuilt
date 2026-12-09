@@ -169,7 +169,7 @@ fn agrees_with_holdings_on_money_sample() {
     let day = valuation_day(&book, book.date_range().unwrap().1);
     let ps = portfolio(&book, day);
     assert!(!ps.is_empty());
-    for a in book.accounts.iter().filter(|a| a.kind == AccountKind::Investment && !a.is_watch_list()) {
+    for a in book.accounts().iter().filter(|a| a.kind == AccountKind::Investment && !a.is_watch_list()) {
         for h in book.holdings(a.id) {
             let p = ps.iter().find(|p| p.account == a.id && p.security == h.security).unwrap();
             assert!((p.quantity - h.quantity).abs() < 1e-6, "{} shares", a.name);

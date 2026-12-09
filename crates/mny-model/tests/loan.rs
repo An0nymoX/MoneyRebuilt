@@ -81,7 +81,7 @@ fn a_new_loan_splits_each_payment() {
     assert_eq!(b.account(loan).unwrap().kind, AccountKind::Loan);
     assert_eq!(b.balance(loan), Amount::from_units(-10000));
     // Money's template: the whole payment on the principal line, 0 interest.
-    let s = b.scheduled.iter().find(|s| s.id == series).unwrap();
+    let s = b.scheduled().iter().find(|s| s.id == series).unwrap();
     assert_eq!(s.template.splits.len(), 2);
     assert_eq!(s.template.splits[0].amount, -t.payment);
     assert_eq!(s.template.splits[1].amount, Amount::ZERO);
@@ -113,7 +113,7 @@ fn a_new_loan_splits_each_payment() {
     t2.payment = payment_for(Amount::from_units(10000), t2.periodic_rate(), 24, Amount::ZERO);
     b.update_loan(loan, Amount::from_units(10000), d(2026, 1, 15), &t2).unwrap();
     assert_eq!(b.account(loan).unwrap().loan.as_ref().unwrap().rate, 2.0);
-    let s = b.scheduled.iter().find(|s| s.id == series).unwrap();
+    let s = b.scheduled().iter().find(|s| s.id == series).unwrap();
     assert_eq!(s.template.splits[0].amount, -t2.payment);
     assert_eq!(s.next_index, 3, "payments made stay counted");
 }
@@ -125,14 +125,14 @@ fn money_loans_are_read_split_and_written() {
     }
     let db = mny_jet::Database::open(SAMPLE, None).unwrap();
     let mut book = Book::from_database(&db).unwrap();
-    let car = book.accounts.iter().find(|a| a.name == "Crédit Auto").unwrap().id;
+    let car = book.accounts().iter().find(|a| a.name == "Crédit Auto").unwrap().id;
     let t = book.account(car).unwrap().loan.clone().unwrap();
     assert_eq!((t.rate, t.payments, t.payment, t.frequency), (4.95, 36, cents(35938), Frequency::MONTHLY));
     assert_eq!(t.interest_category, Some(162));
-    let friend = book.accounts.iter().find(|a| a.name == "Prêt Jean-Louis").unwrap();
+    let friend = book.accounts().iter().find(|a| a.name == "Prêt Jean-Louis").unwrap();
     let ft = friend.loan.clone().unwrap();
     assert_eq!((ft.rate, ft.payments, ft.payment, ft.frequency.code), (0.0, 5, cents(15240), 4));
-    assert_eq!(book.accounts.iter().filter(|a| a.loan.is_some()).count(), 2);
+    assert_eq!(book.accounts().iter().filter(|a| a.loan.is_some()).count(), 2);
 
     // The car loan's series: principal and interest of the first payment.
     let series = book.loan_series(car).unwrap();
@@ -162,10 +162,10 @@ fn money_loans_are_read_split_and_written() {
     let back = save_to_money(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
     let reread = Book::from_database(&back).unwrap();
-    let h = reread.accounts.iter().find(|a| a.name == "Prêt immobilier").unwrap();
+    let h = reread.accounts().iter().find(|a| a.name == "Prêt immobilier").unwrap();
     assert_eq!(h.loan.as_ref(), Some(&nt));
     assert_eq!(h.opening_balance, Amount::from_units(-150_000));
-    let s = reread.loan_series(h.id).and_then(|s| reread.scheduled.iter().find(|x| x.id == s)).unwrap();
+    let s = reread.loan_series(h.id).and_then(|s| reread.scheduled().iter().find(|x| x.id == s)).unwrap();
     assert_eq!(s.max_count, Some(120));
     assert_eq!(s.template.splits.len(), 2);
     // The other loans are untouched.

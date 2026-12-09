@@ -54,7 +54,7 @@ fn edits_are_written_and_read_back() {
     let livret = 3;
 
     // A payment with a new payee and a new category.
-    let food = book.categories.iter().find(|c| c.name == "Alimentation").unwrap().id;
+    let food = book.categories().iter().find(|c| c.name == "Alimentation").unwrap().id;
     let bakery = book.add_category(food, "Boulangerie").unwrap();
     let mut p = TxnInput::new(chk, d(2004, 9, 3), Amount::from_units(-12));
     p.payee = "Boulangerie du Coin".into();
@@ -78,13 +78,13 @@ fn edits_are_written_and_read_back() {
     book.add_transaction(&x).unwrap();
 
     // Edit an existing transaction, delete another.
-    let existing = book.transactions.iter().find(|t| t.account == chk && !t.is_split() && !t.is_transfer() && t.trade.is_none()).unwrap().id;
+    let existing = book.transactions().iter().find(|t| t.account == chk && !t.is_split() && !t.is_transfer() && t.trade.is_none()).unwrap().id;
     let mut e = book.input_for(existing).unwrap();
     e.amount += Amount::from_units(-1);
     e.memo = "modifié dans MoneyRebuilt".into();
     book.update_transaction(existing, &e).unwrap();
     let gone = book
-        .transactions
+        .transactions()
         .iter()
         .rev()
         .find(|t| t.account == chk && t.date < d(2004, 9, 1) && !t.is_split() && !t.is_transfer() && t.id != existing)
@@ -109,9 +109,9 @@ fn edits_are_written_and_read_back() {
     .unwrap();
     let budget = book.default_budget().unwrap().id;
     book.set_budget_item(budget, bakery, Amount::from_units(60), Frequency::MONTHLY).unwrap();
-    let sec = book.securities[0].id;
+    let sec = book.securities()[0].id;
     book.set_price(sec, d(2004, 9, 30), 123.45).unwrap();
-    let payee = book.payees[0].id;
+    let payee = book.payees()[0].id;
     book.rename_payee(payee, "Payee renommé").unwrap();
 
     // Save: the module reads its result back and compares it with the book.
@@ -119,11 +119,11 @@ fn edits_are_written_and_read_back() {
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
     assert!(back.verify().unwrap().is_empty());
     let reread = Book::from_database(&back).unwrap();
-    assert_eq!(reread.transactions.len(), book.transactions.len());
-    assert!(reread.accounts.iter().any(|a| a.name == "Livret Jeune" && a.opening_balance == Amount::from_units(150)));
-    assert!(reread.payees.iter().any(|p| p.name == "Boulangerie du Coin"));
-    for a in &book.accounts {
-        let same = reread.accounts.iter().find(|r| r.name == a.name).unwrap();
+    assert_eq!(reread.transactions().len(), book.transactions().len());
+    assert!(reread.accounts().iter().any(|a| a.name == "Livret Jeune" && a.opening_balance == Amount::from_units(150)));
+    assert!(reread.payees().iter().any(|p| p.name == "Boulangerie du Coin"));
+    for a in book.accounts() {
+        let same = reread.accounts().iter().find(|r| r.name == a.name).unwrap();
         assert_eq!(reread.balance(same.id), book.balance(a.id), "balance of {}", a.name);
     }
     // New ids come after Money's counters, which advanced.
@@ -131,7 +131,7 @@ fn edits_are_written_and_read_back() {
     let next = |c: &[(i32, i32)], k: i32| c.iter().find(|p| p.0 == k).unwrap().1;
     assert!(next(&after, -4036) > next(&before, -4036), "transaction counter");
     assert!(next(&after, -4000) > next(&before, -4000), "account counter");
-    let new_txn = reread.transactions.iter().find(|t| t.memo == "pain et croissants").unwrap();
+    let new_txn = reread.transactions().iter().find(|t| t.memo == "pain et croissants").unwrap();
     assert!(new_txn.id >= next(&before, -4036), "new transaction id {} after Money's counter", new_txn.id);
     assert_eq!(new_txn.number, "6400");
     let _ = (pay_id, new_acct);
@@ -158,5 +158,5 @@ fn edits_are_written_and_read_back() {
     let back2 = save_to_money(&back, &again).unwrap();
     let back2 = mny_jet::Database::from_bytes(back2.bytes().to_vec(), None).unwrap();
     assert!(back2.verify().unwrap().is_empty());
-    assert_eq!(Book::from_database(&back2).unwrap().transactions.len(), again.transactions.len());
+    assert_eq!(Book::from_database(&back2).unwrap().transactions().len(), again.transactions().len());
 }
