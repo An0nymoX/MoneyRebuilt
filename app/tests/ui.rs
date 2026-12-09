@@ -790,3 +790,56 @@ fn transfer_form_offers_the_models_transfer_targets() {
     let offered: Vec<&String> = names.iter().zip(&before).filter(|(n, b)| count(&h, n) > **b).map(|(n, _)| n).collect();
     assert_eq!(offered, want.iter().collect::<Vec<_>>());
 }
+
+/// The register's rows, top to bottom: the texts of the labels on each row
+/// holding one of `payees` (rows are told apart by their height on screen).
+fn register_rows(h: &Harness<'_, MoneyApp>, payees: &[&str]) -> Vec<Vec<String>> {
+    let labels: Vec<(f64, String)> = h
+        .get_all_by_role(Role::Label)
+        .filter_map(|n| {
+            let n = n.accesskit_node();
+            Some((n.bounding_box()?.y0, n.label().or_else(|| n.value())?))
+        })
+        .collect();
+    let mut rows: Vec<(f64, Vec<String>)> = labels
+        .iter()
+        .filter(|(_, text)| payees.contains(&text.as_str()))
+        .map(|(y, _)| (*y, labels.iter().filter(|(y2, _)| (y2 - y).abs() < 2.0).map(|(_, t)| t.clone()).collect()))
+        .collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+#[test]
+fn an_older_transaction_entered_while_the_register_is_open_lands_on_its_own_row() {
+    let dir = temp_dir("older");
+    let mut b = two_accounts();
+    let chk = b.accounts[0].id;
+    let today = chrono::Local::now().date_naive();
+    for (payee, days, units) in [("Alpha", 10, -100), ("Bravo", 5, -50)] {
+        let mut t = TxnInput::new(chk, today - chrono::Duration::days(days), Amount::from_units(units));
+        t.payee = payee.into();
+        b.add_transaction(&t).unwrap();
+    }
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Compte courant");
+    let payees = ["Older", "Alpha", "Bravo"];
+    assert_eq!(register_rows(&h, &payees).len(), 2, "register shows the two entries");
+
+    // Enter a transaction dated before the others: it sorts first in the book.
+    let older = h.state().doc().unwrap().fmt.date(today - chrono::Duration::days(60));
+    fill(&mut h, "Date", &older);
+    fill(&mut h, "Payee", "Older");
+    fill(&mut h, "Amount", "200");
+    click(&mut h, "Enter");
+    h.run();
+
+    let rows = register_rows(&h, &payees);
+    let payee_of = |row: &[String]| payees.iter().find(|p| row.iter().any(|t| t == *p)).copied();
+    assert_eq!(rows.iter().map(|r| payee_of(r)).collect::<Vec<_>>(), [Some("Older"), Some("Alpha"), Some("Bravo")]);
+    // Running balances follow the rows: 1 000 − 200, − 100, − 50.
+    for (row, balance) in rows.iter().zip(["800,00", "700,00", "650,00"]) {
+        assert!(row.iter().any(|t| t.starts_with(balance)), "row {row:?} shows balance {balance}");
+    }
+}
