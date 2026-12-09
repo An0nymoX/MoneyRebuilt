@@ -290,7 +290,7 @@ pub fn net_worth_series(book: &Book, period: Period, currency: Option<crate::Cur
         let invested: Amount = positions
             .iter()
             .map(|(&sec, &(qty, cost))| match book.price_on(sec, d) {
-                Some(px) => Amount((qty * px * Amount::SCALE as f64).round() as i64),
+                Some(px) => Amount::of_shares(qty, px),
                 None => cost,
             })
             .sum();

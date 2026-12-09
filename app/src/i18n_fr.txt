@@ -486,7 +486,6 @@ Security => Titre
 Quantity => Quantité
 Last price => Dernier cours
 Market value => Valeur de marché
-Net cost => Coût net
 Gain / loss => Plus / moins-value
 no price => pas de cours
 Activity => Opérations

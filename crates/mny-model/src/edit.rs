@@ -986,7 +986,7 @@ impl Book {
             return invalid("trades go in an investment account");
         }
         self.security(input.security).ok_or(EditError::UnknownSecurity)?;
-        let gross = Amount((input.quantity * input.price * Amount::SCALE as f64).round() as i64);
+        let gross = Amount::of_shares(input.quantity, input.price);
         let (inv_amount, cash_moves) = match input.action {
             InvestAction::Buy => {
                 if input.quantity <= 0.0 {

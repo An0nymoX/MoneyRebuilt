@@ -166,7 +166,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action
                 if accts.is_empty() {
                     continue;
                 }
-                let total: Amount = accts.iter().filter(|a| !a.is_watch_list()).filter_map(|a| book.account_value_default(a.id)).sum();
+                let total: Amount = accts.iter().filter(|a| !a.is_watch_list()).filter_map(|a| book.account_value_default(a.id, doc.as_of)).sum();
                 card(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
@@ -212,7 +212,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action
                                 if a.is_watch_list() {
                                     ui.label(weak(ui, crate::i18n::t("watch list")));
                                 } else {
-                                    ui.label(money_rich(p, fmt, book.account_value(a.id), doc.sym(a.id)));
+                                    ui.label(money_rich(p, fmt, book.account_value(a.id, doc.as_of), doc.sym(a.id)));
                                 }
                             });
                             if doc.editable && ui.small_button(crate::i18n::t("✏ Edit")).clicked() {

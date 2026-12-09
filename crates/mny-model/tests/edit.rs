@@ -2,6 +2,7 @@
 //! categories, payees, investments, and the native file format.
 
 use mny_model::edit::EditError;
+use mny_model::performance::open_positions;
 use mny_model::report::{AccountFilter, Period, budget_report};
 use mny_model::{
     AccountInput, AccountKind, Amount, Book, Frequency, InvestAction, LineInput, NaiveDate, ScheduleEnd, ScheduleInput, Status, Target, TradeInput,
@@ -303,7 +304,7 @@ fn investments_trades_and_prices() {
     let id = b.add_trade(&buy).unwrap();
     assert_eq!(b.balance(cash), eur(248));
     b.set_price(sec, d(2026, 2, 1), 160.0).unwrap();
-    assert_eq!(b.account_value(pea), eur(800 + 248));
+    assert_eq!(b.account_value(pea, d(2026, 2, 1)), eur(800 + 248));
     // Edit the trade: 4 shares instead of 5.
     let mut edit = b.trade_input(id).unwrap();
     edit.quantity = 4.0;
@@ -321,10 +322,10 @@ fn investments_trades_and_prices() {
     })
     .unwrap();
     assert_eq!(b.balance(cash), eur(410));
-    assert!((b.holdings(pea)[0].quantity - 4.0).abs() < 1e-9);
+    assert!((open_positions(&b, pea, d(2026, 2, 1))[0].quantity - 4.0).abs() < 1e-9);
     // Sell everything.
     b.add_trade(&TradeInput { action: InvestAction::Sell, quantity: 4.0, price: 170.0, ..buy.clone() }).unwrap();
-    assert!(b.holdings(pea).is_empty());
+    assert!(open_positions(&b, pea, d(2026, 2, 1)).is_empty());
     assert_eq!(b.balance(cash), eur(410 + 680 - 2));
     // Deleting a trade from the cash side removes both legs.
     b.delete_transaction(b.txn(id).unwrap().peer.unwrap()).unwrap();

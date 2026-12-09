@@ -282,23 +282,6 @@ pub struct Trade {
     pub commission: Amount,
 }
 
-/// A position in one security within one investment account.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
-pub struct Holding {
-    pub account: AccountId,
-    pub security: SecurityId,
-    pub quantity: f64,
-    /// Net cash invested (buys minus sells).
-    pub cost: Amount,
-    pub last_price: Option<(NaiveDate, f64)>,
-}
-
-impl Holding {
-    pub fn market_value(&self) -> Option<Amount> {
-        self.last_price.map(|(_, p)| Amount((self.quantity * p * Amount::SCALE as f64).round() as i64))
-    }
-}
-
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
 pub struct Transaction {
     pub trade: Option<Trade>,
@@ -818,9 +801,9 @@ impl Book {
         Some(Amount((amount.0 as f64 * factor).round() as i64))
     }
 
-    /// Account value in the file's default currency, if convertible.
-    pub fn account_value_default(&self, acct: AccountId) -> Option<Amount> {
-        let v = self.account_value(acct);
+    /// Account value on `day` in the file's default currency, if convertible.
+    pub fn account_value_default(&self, acct: AccountId, day: NaiveDate) -> Option<Amount> {
+        let v = self.account_value(acct, day);
         let from = self.account(acct)?.currency.or(self.info.default_currency)?;
         let to = self.info.default_currency.unwrap_or(from);
         self.convert(v, from, to)
@@ -835,35 +818,6 @@ impl Book {
         let v = self.prices.get(&sec)?;
         let i = v.partition_point(|(d, _)| *d <= date);
         (i > 0).then(|| v[i - 1].1)
-    }
-
-    /// Open positions of an investment account.
-    pub fn holdings(&self, acct: AccountId) -> Vec<Holding> {
-        let mut map: HashMap<SecurityId, Holding> = HashMap::new();
-        for t in self.transactions_for(acct) {
-            let (Some(sec), Some(trade)) = (t.security, t.trade) else { continue };
-            let h = map.entry(sec).or_insert_with(|| Holding {
-                account: acct,
-                security: sec,
-                quantity: 0.0,
-                cost: Amount::ZERO,
-                last_price: self.latest_price(sec),
-            });
-            match trade.action.share_direction() {
-                1 => {
-                    h.quantity += trade.quantity;
-                    h.cost += t.amount;
-                }
-                -1 => {
-                    h.quantity -= trade.quantity;
-                    h.cost += t.amount;
-                }
-                _ => {}
-            }
-        }
-        let mut v: Vec<Holding> = map.into_values().filter(|h| h.quantity.abs() > 1e-9).collect();
-        v.sort_by_key(|h| h.security);
-        v
     }
 
     /// Cash account belonging to an investment account (Money's
@@ -884,19 +838,20 @@ impl Book {
         (self.investment_cash(owner) == Some(acct)).then_some(owner)
     }
 
-    /// Market value of an investment account's securities (falling back to
-    /// net cost when a price is missing).
-    pub fn securities_value(&self, acct: AccountId) -> Amount {
-        self.holdings(acct).iter().map(|h| h.market_value().unwrap_or(h.cost)).sum()
+    /// Value of an investment account's securities on `day`: the sum of its
+    /// open **Positions**' values (at **Cost** when a price is missing).
+    pub fn securities_value(&self, acct: AccountId, day: NaiveDate) -> Amount {
+        performance::open_positions(self, acct, day).iter().map(performance::Position::value).sum()
     }
 
     /// Value shown for an account, as Money shows it: an investment account
-    /// is its securities plus its cash account; a watch list is worth nothing.
-    pub fn account_value(&self, acct: AccountId) -> Amount {
+    /// is its securities on `day` plus its cash account; a watch list is
+    /// worth nothing.
+    pub fn account_value(&self, acct: AccountId, day: NaiveDate) -> Amount {
         match self.account(acct) {
             Some(a) if a.is_watch_list() => Amount::ZERO,
             Some(a) if a.kind == AccountKind::Investment => {
-                self.securities_value(acct) + self.investment_cash(acct).map_or(Amount::ZERO, |c| self.balance(c))
+                self.securities_value(acct, day) + self.investment_cash(acct).map_or(Amount::ZERO, |c| self.balance(c))
             }
             _ => self.balance(acct),
         }
