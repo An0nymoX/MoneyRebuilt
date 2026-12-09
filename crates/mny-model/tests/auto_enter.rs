@@ -2,14 +2,11 @@
 //! automatiquement dans le Livre de comptes N jour(s) avant la date
 //! d'échéance", `BILL.cDaysAutoEnter`).
 
+mod common;
+
+use common::{d, sample_db};
 use mny_model::mnysave::save_to_money;
 use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, NaiveDate, ScheduleEnd, ScheduleInput, TxnInput};
-
-const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
 
 fn series(b: &mut Book, acct: i32, start: NaiveDate, units: i64, payee: &str, auto_enter: Option<u32>, end: ScheduleEnd) -> i32 {
     let mut t = TxnInput::new(acct, start, Amount::from_units(units));
@@ -66,11 +63,9 @@ fn records_what_is_due_and_nothing_else() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn money_setting_is_read_and_written() {
-    if !std::path::Path::new(SAMPLE).exists() {
-        return;
-    }
-    let db = mny_jet::Database::open(SAMPLE, None).unwrap();
+    let db = sample_db();
     let mut book = Book::from_database(&db).unwrap();
     // Money's sample: 6 bills by hand, 3 on the day, 1 three days ahead.
     let count = |b: &Book, v: Option<u32>| b.scheduled().iter().filter(|s| s.auto_enter == v).count();

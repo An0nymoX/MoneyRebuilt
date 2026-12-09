@@ -9,7 +9,8 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, Target, TxnInput};
+use mny_model::performance::open_positions;
+use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, NaiveDate, Target, TxnInput};
 use moneyrebuilt::app::MoneyApp;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -642,6 +643,56 @@ fn reconcile_against_a_statement() {
     assert_eq!(status("Pharmacie"), mny_model::Status::Uncleared);
 }
 
+/// Two accounts, with an 80 € EDF bill in checking already Reconciled.
+fn reconciled_bill() -> Book {
+    let mut b = two_accounts();
+    let mut t = TxnInput::new(b.accounts()[0].id, chrono::Local::now().date_naive() - chrono::Duration::days(3), Amount::from_units(-80));
+    t.payee = "EDF".into();
+    t.status = mny_model::Status::Reconciled;
+    b.add_transaction(&t).unwrap();
+    b
+}
+
+#[test]
+fn unreconcile_from_the_register_context_menu() {
+    let dir = temp_dir("unreconcile");
+    let path = save(&reconciled_bill(), &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Compte courant");
+    h.get_all_by_label("EDF").next().unwrap().click_secondary();
+    h.run();
+    click(&mut h, "Unreconcile…");
+    assert!(h.query_by_label("Unreconcile this transaction?").is_some(), "asks for confirmation");
+    shot(&mut h, "unreconcile_confirm");
+    click(&mut h, "Unreconcile");
+    let status = |h: &Harness<'_, MoneyApp>| book(h).transactions()[0].status;
+    assert_eq!(status(&h), mny_model::Status::Cleared);
+    // Undoable like any other edit.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(status(&h), mny_model::Status::Reconciled);
+}
+
+#[test]
+fn a_refused_edit_offers_unreconcile_and_edit() {
+    let dir = temp_dir("unreconcile_edit");
+    let path = save(&reconciled_bill(), &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Compte courant");
+    h.get_all_by_label("EDF").next().unwrap().click();
+    h.run();
+    assert_eq!(field(&h, "Amount").as_deref(), Some("80,00"));
+    fill(&mut h, "Amount", "85");
+    click(&mut h, "Save changes");
+    assert!(h.query_by_label("Unreconcile and edit?").is_some(), "the refusal is explained");
+    assert_eq!(book(&h).transactions()[0].amount, Amount::from_units(-80), "nothing changed yet");
+    shot(&mut h, "unreconcile_and_edit");
+    click(&mut h, "Unreconcile and save");
+    let t = &book(&h).transactions()[0];
+    assert_eq!(t.amount, Amount::from_units(-85));
+    assert_eq!(t.status, mny_model::Status::Cleared);
+}
+
 #[test]
 fn buy_and_sell_in_an_investment_account() {
     let dir = temp_dir("invest");
@@ -664,11 +715,11 @@ fn buy_and_sell_in_an_investment_account() {
     click(&mut h, "Enter");
     {
         let b = book(&h);
-        let held = b.holdings(pea);
+        let held = open_positions(b, pea, NaiveDate::MAX);
         assert_eq!(held.len(), 1);
         assert!((held[0].quantity - 2.0).abs() < 1e-9);
         assert_eq!(b.balance(cash), Amount::from_units(500 - 302)); // 2 × 150,50 + 1
-        assert_eq!(b.account_value(pea), Amount::from_units(301) + Amount::from_units(198));
+        assert_eq!(b.account_value(pea, NaiveDate::MAX), Amount::from_units(301) + Amount::from_units(198));
     }
     // Sell one share at 160.
     click(&mut h, "+ Investment entry…");
@@ -680,16 +731,14 @@ fn buy_and_sell_in_an_investment_account() {
     fill(&mut h, "Price per share", "160");
     click(&mut h, "Enter");
     let b = book(&h);
-    assert!((b.holdings(pea)[0].quantity - 1.0).abs() < 1e-9);
+    assert!((open_positions(b, pea, NaiveDate::MAX)[0].quantity - 1.0).abs() < 1e-9);
     assert_eq!(b.balance(cash), Amount::from_units(198 + 160));
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn edit_a_money_file_in_place() {
     let sample = std::path::Path::new(r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny");
-    if !sample.exists() {
-        return;
-    }
     let dir = temp_dir("mny-direct");
     let path = dir.join("money.mny");
     std::fs::copy(sample, &path).unwrap();
@@ -715,4 +764,29 @@ fn edit_a_money_file_in_place() {
     // A backup was taken before the first write.
     let backups = dir.join("money backups");
     assert!(std::fs::read_dir(&backups).unwrap().any(|e| e.unwrap().path().extension().is_some_and(|x| x == "mny")));
+}
+
+#[test]
+fn transfer_form_offers_the_models_transfer_targets() {
+    let mut b = two_accounts();
+    let closed = b.add_account(&AccountInput::new("Ancien livret", AccountKind::Bank)).unwrap();
+    b.set_account_closed(closed, true).unwrap();
+    b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
+    let chk = b.accounts().iter().find(|a| a.name == "Compte courant").unwrap().id;
+    let want: Vec<String> = b.transfer_targets(chk).iter().map(|a| a.name.clone()).collect();
+    assert_eq!(want, ["Livret A", "PEA (Liquidités)"]);
+    let names: Vec<String> = b.accounts().iter().map(|a| a.name.clone()).collect();
+
+    let dir = temp_dir("transfer_targets");
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Compte courant");
+    click(&mut h, "Transfer");
+    let count = |h: &Harness<'_, MoneyApp>, name: &str| h.query_all_by_label(name).count();
+    let before: Vec<usize> = names.iter().map(|n| count(&h, n)).collect();
+    h.get_by_role_and_label(Role::ComboBox, "To").click();
+    h.run();
+    // Opening the list adds one entry per target, and nothing else.
+    let offered: Vec<&String> = names.iter().zip(&before).filter(|(n, b)| count(&h, n) > **b).map(|(n, _)| n).collect();
+    assert_eq!(offered, want.iter().collect::<Vec<_>>());
 }
