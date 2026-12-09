@@ -695,6 +695,10 @@ impl Book {
     pub fn rates(&self) -> &HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)> {
         &self.rates
     }
+    /// Lines skipped while loading (orphans, unknown accounts).
+    pub fn skipped(&self) -> usize {
+        self.skipped
+    }
 
     pub fn txn(&self, id: TxnId) -> Option<&Transaction> {
         self.txn_idx.get(&id).map(|&i| &self.transactions[i])

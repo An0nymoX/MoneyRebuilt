@@ -19,7 +19,7 @@ fn book() -> Book {
 }
 
 fn opens(path: &Path, password: Option<&str>) -> Result<String, StoreError> {
-    store::load(path, password).map(|b| b.accounts[0].name.clone())
+    store::load(path, password).map(|b| b.accounts()[0].name.clone())
 }
 
 #[test]

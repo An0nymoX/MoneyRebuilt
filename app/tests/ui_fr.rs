@@ -66,8 +66,8 @@ fn french_interface() {
     click(&mut h, "Valider");
     shot(&mut h, "fr_register");
     let book = &h.state().doc().unwrap().book;
-    assert_eq!(book.transactions.len(), 1);
-    assert_eq!(book.transactions[0].amount, Amount(-125_000));
+    assert_eq!(book.transactions().len(), 1);
+    assert_eq!(book.transactions()[0].amount, Amount(-125_000));
     // Back to English with the toggle.
     click(&mut h, "EN");
     assert!(h.query_all_by_label("+ New transaction").next().is_some());
