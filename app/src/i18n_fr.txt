@@ -877,3 +877,5 @@ Unreconcile and delete => Annuler le rapprochement et supprimer
 1 reconciled transaction left unchanged. => 1 opération rapprochée laissée telle quelle.
 {} reconciled transactions left unchanged. => {} opérations rapprochées laissées telles quelles.
 This transaction is reconciled: unreconcile it first => Cette opération est rapprochée : annulez d'abord son rapprochement
+The statement doesn't match: the difference must be zero => Le relevé ne correspond pas : l'écart doit être nul
+This transaction is not in the account being reconciled => Cette opération n'appartient pas au compte en cours de rapprochement
