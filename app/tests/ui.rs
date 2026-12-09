@@ -716,3 +716,28 @@ fn edit_a_money_file_in_place() {
     let backups = dir.join("money backups");
     assert!(std::fs::read_dir(&backups).unwrap().any(|e| e.unwrap().path().extension().is_some_and(|x| x == "mny")));
 }
+
+#[test]
+fn transfer_form_offers_the_models_transfer_targets() {
+    let mut b = two_accounts();
+    let closed = b.add_account(&AccountInput::new("Ancien livret", AccountKind::Bank)).unwrap();
+    b.set_account_closed(closed, true).unwrap();
+    b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
+    let chk = b.accounts.iter().find(|a| a.name == "Compte courant").unwrap().id;
+    let want: Vec<String> = b.transfer_targets(chk).iter().map(|a| a.name.clone()).collect();
+    assert_eq!(want, ["Livret A", "PEA (Liquidités)"]);
+    let names: Vec<String> = b.accounts.iter().map(|a| a.name.clone()).collect();
+
+    let dir = temp_dir("transfer_targets");
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Compte courant");
+    click(&mut h, "Transfer");
+    let count = |h: &Harness<'_, MoneyApp>, name: &str| h.query_all_by_label(name).count();
+    let before: Vec<usize> = names.iter().map(|n| count(&h, n)).collect();
+    h.get_by_role_and_label(Role::ComboBox, "To").click();
+    h.run();
+    // Opening the list adds one entry per target, and nothing else.
+    let offered: Vec<&String> = names.iter().zip(&before).filter(|(n, b)| count(&h, n) > **b).map(|(n, _)| n).collect();
+    assert_eq!(offered, want.iter().collect::<Vec<_>>());
+}
