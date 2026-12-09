@@ -20,6 +20,7 @@ pub mod forecast;
 mod load;
 pub mod loan;
 pub mod mnysave;
+pub mod money;
 pub mod performance;
 pub mod reconcile;
 pub mod report;
@@ -27,6 +28,7 @@ pub mod search;
 pub mod store;
 
 pub use amount::Amount;
+pub use category_tree::{Rollup, category_lines};
 pub use chrono::NaiveDate;
 pub use edit::{AccountInput, EditError, LineInput, ScheduleEnd, ScheduleInput, Target, TradeInput, TxnInput};
 pub use load::LoadError;
@@ -53,19 +55,6 @@ pub enum AccountKind {
 }
 
 impl AccountKind {
-    pub fn from_code(at: i32) -> Self {
-        match at {
-            0 => Self::Bank,
-            1 => Self::CreditCard,
-            2 => Self::Cash,
-            3 => Self::Asset,
-            4 => Self::Liability,
-            5 => Self::Investment,
-            6 => Self::Loan,
-            n => Self::Other(n),
-        }
-    }
-
     /// Sort order and grouping used in the account list.
     pub fn group(self) -> AccountGroup {
         match self {
@@ -188,14 +177,6 @@ pub enum Status {
 }
 
 impl Status {
-    fn from_code(cs: i32) -> Self {
-        match cs {
-            1 => Self::Cleared,
-            2 => Self::Reconciled,
-            _ => Self::Uncleared,
-        }
-    }
-
     pub fn marker(self) -> &'static str {
         match self {
             Self::Uncleared => "",
@@ -232,8 +213,7 @@ pub mod grftt {
     pub const SCHEDULED: u32 = 0x20_0000;
 }
 
-/// Investment action (`TRN.act`). Codes 1–3 are confirmed from data; the
-/// others follow the order of Money's action list and are inferred.
+/// Investment action. Its Money codes are in [`money::codes::invest_action`].
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum InvestAction {
     Buy,
@@ -249,21 +229,6 @@ pub enum InvestAction {
 }
 
 impl InvestAction {
-    pub fn from_code(act: i32) -> Self {
-        match act {
-            1 => Self::Buy,
-            2 => Self::Sell,
-            3 => Self::Dividend,
-            4 => Self::Interest,
-            5 => Self::ReturnOfCapital,
-            6 => Self::ReinvestDividend,
-            7 => Self::ReinvestInterest,
-            8 => Self::RemoveShares,
-            9 => Self::AddShares,
-            n => Self::Other(n),
-        }
-    }
-
     /// +1 adds shares, -1 removes them, 0 leaves the position unchanged.
     pub fn share_direction(self) -> i32 {
         match self {
@@ -657,6 +622,10 @@ impl Book {
         self.next_txn_id = self.next_txn_id.max(max + 1);
     }
 
+    /// File-level settings: default currency, language, active budget.
+    pub fn info(&self) -> &FileInfo {
+        &self.info
+    }
     pub fn accounts(&self) -> &[Account] {
         &self.accounts
     }
@@ -690,6 +659,10 @@ impl Book {
     /// Exchange rates: (from, to) -> (date, rate) meaning 1 `from` = rate `to`.
     pub fn rates(&self) -> &HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)> {
         &self.rates
+    }
+    /// Lines skipped while loading (orphans, unknown accounts).
+    pub fn skipped(&self) -> usize {
+        self.skipped
     }
 
     pub fn txn(&self, id: TxnId) -> Option<&Transaction> {
@@ -751,16 +724,14 @@ impl Book {
         open + self.transactions_for(acct).filter(|t| t.date <= date).map(|t| t.amount).sum::<Amount>()
     }
 
-    /// Register lines (indexes into `transactions`) with running balances.
-    pub fn register(&self, acct: AccountId) -> Vec<(usize, Amount)> {
+    /// Register lines in (date, id) order: each transaction's id with the
+    /// running balance after it. Ids stay valid when edits reorder the book.
+    pub fn register(&self, acct: AccountId) -> Vec<(TxnId, Amount)> {
         let mut bal = self.account(acct).map_or(Amount::ZERO, |a| a.opening_balance);
-        self.transactions
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.account == acct)
-            .map(|(i, t)| {
+        self.transactions_for(acct)
+            .map(|t| {
                 bal += t.amount;
-                (i, bal)
+                (t.id, bal)
             })
             .collect()
     }

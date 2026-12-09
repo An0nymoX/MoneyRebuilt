@@ -92,7 +92,7 @@ pub(crate) fn load(db: &Database) -> Result<Book, LoadError> {
             Some(Account {
                 id: id(r.get("hacct"))?,
                 name: text(r.get("szFull")),
-                kind: AccountKind::from_code(int(r.get("at"), 0)),
+                kind: money::codes::account_kind::decode(int(r.get("at"), 0)),
                 opening_balance: money(r.get("amtOpen")),
                 opened: date(r.get("dtOpen")),
                 currency: id(r.get("hcrnc")),
@@ -254,7 +254,7 @@ fn load_transactions(db: &Database, book: &mut Book) -> Result<(), LoadError> {
         let act = int(r.get("act"), -1);
         let trade = (act > 0).then(|| {
             let (quantity, price, commission) = trades.get(&h).copied().unwrap_or_default();
-            Trade { action: InvestAction::from_code(act), quantity, price, commission }
+            Trade { action: money::codes::invest_action::decode(act), quantity, price, commission }
         });
         Transaction {
             trade,
@@ -268,7 +268,7 @@ fn load_transactions(db: &Database, book: &mut Book) -> Result<(), LoadError> {
             peer: None,
             memo: text(r.get("mMemo")),
             number: check_number(r.get("szId").as_str().unwrap_or("")),
-            status: Status::from_code(int(r.get("cs"), 0)),
+            status: money::codes::status::decode(int(r.get("cs"), 0)),
             splits,
             security: id(r.get("hsec")),
             flags: int(r.get("grftt"), 0) as u32,

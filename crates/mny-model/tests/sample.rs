@@ -18,9 +18,9 @@ fn as_of(book: &Book) -> NaiveDate {
 #[ignore = "needs Money 2005 sample.mny"]
 fn loads_expected_shape() {
     let book = sample_book();
-    assert_eq!(book.accounts.len(), 16);
-    assert!(book.transactions.len() > 200);
-    assert!(book.categories.iter().any(|c| c.name == "DÉPENSES"));
+    assert_eq!(book.accounts().len(), 16);
+    assert!(book.transactions().len() > 200);
+    assert!(book.categories().iter().any(|c| c.name == "DÉPENSES"));
     assert_eq!(book.currency(44).map(|c| c.iso.as_str()), Some("EUR"));
     assert_eq!(book.currency(44).map(|c| c.symbol()), Some("€"));
     assert_eq!(book.currency(45).map(|c| c.symbol()), Some("$"));
@@ -39,7 +39,7 @@ fn converts_currencies() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn split_parents_equal_sum_of_children() {
     let book = sample_book();
-    let splits: Vec<_> = book.transactions.iter().filter(|t| t.is_split()).collect();
+    let splits: Vec<_> = book.transactions().iter().filter(|t| t.is_split()).collect();
     assert!(!splits.is_empty());
     for t in splits {
         let sum: Amount = t.splits.iter().map(|s| s.amount).sum();
@@ -53,7 +53,7 @@ fn transfers_balance_out() {
     let book = sample_book();
     // Sum of all transfer legs between each unordered account pair is zero.
     let mut net: HashMap<(i32, i32), i64> = HashMap::new();
-    for t in book.transactions.iter().filter(|t| t.is_transfer()) {
+    for t in book.transactions().iter().filter(|t| t.is_transfer()) {
         let other = t.transfer.unwrap();
         let key = (t.account.min(other), t.account.max(other));
         *net.entry(key).or_default() += t.amount.0;
@@ -86,17 +86,17 @@ fn loan_patterns_are_not_posted() {
     assert_eq!(book.balance(16), Amount::from_units(-12_000));
     // "Prêt Jean-Louis" (14): -762 + three quarterly payments of 152.40.
     assert_eq!(book.balance(14), Amount(-3_048_000));
-    assert_eq!(book.skipped, 0, "no unexplained orphan lines");
+    assert_eq!(book.skipped(), 0, "no unexplained orphan lines");
 }
 
 #[test]
 #[ignore = "needs Money 2005 sample.mny"]
 fn scheduled_series() {
     let book = sample_book();
-    assert_eq!(book.scheduled.len(), 10);
-    assert!(book.scheduled.iter().all(|s| !s.finished));
+    assert_eq!(book.scheduled().len(), 10);
+    assert!(book.scheduled().iter().all(|s| !s.finished));
     // "Crédit National": 36 monthly payments starting 2004-09-01.
-    let car = book.scheduled.iter().find(|s| s.id == 4).unwrap();
+    let car = book.scheduled().iter().find(|s| s.id == 4).unwrap();
     assert_eq!(car.next_date, mny_model::NaiveDate::from_ymd_opt(2004, 9, 1));
     assert_eq!(car.remaining(), Some(36));
     assert_eq!(car.end_date, mny_model::NaiveDate::from_ymd_opt(2007, 8, 1));
@@ -141,13 +141,13 @@ fn budgets_include_scheduled_bills() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn transfers_are_linked_to_their_other_leg() {
     let book = sample_book();
-    for t in book.transactions.iter().filter(|t| t.transfer.is_some()) {
+    for t in book.transactions().iter().filter(|t| t.transfer.is_some()) {
         let peer = t.peer.and_then(|p| book.txn(p)).unwrap_or_else(|| panic!("transfer {} has no peer", t.id));
         assert!(peer.peer == Some(t.id) || peer.splits.iter().any(|s| s.peer == Some(t.id)), "peer of {} links back", t.id);
     }
     // Loan payment: the transfer line of a split points at the loan-side leg.
-    let lines = book.transactions.iter().flat_map(|t| &t.splits).filter(|s| s.transfer.is_some()).count();
-    let linked = book.transactions.iter().flat_map(|t| &t.splits).filter(|s| s.peer.is_some()).count();
+    let lines = book.transactions().iter().flat_map(|t| &t.splits).filter(|s| s.transfer.is_some()).count();
+    let linked = book.transactions().iter().flat_map(|t| &t.splits).filter(|s| s.peer.is_some()).count();
     assert_eq!(lines, linked);
 }
 
@@ -157,11 +157,11 @@ fn converts_to_native_and_back() {
     let book = sample_book();
     let bytes = mny_model::store::to_bytes(&book, None).unwrap();
     let back = mny_model::store::from_bytes(&bytes, None).unwrap();
-    assert_eq!(back.transactions.len(), book.transactions.len());
-    for a in &book.accounts {
+    assert_eq!(back.transactions().len(), book.transactions().len());
+    for a in book.accounts() {
         assert_eq!(back.account_value(a.id, as_of(&book)), book.account_value(a.id, as_of(&book)), "{}", a.name);
     }
-    assert_eq!(back.scheduled.len(), book.scheduled.len());
+    assert_eq!(back.scheduled().len(), book.scheduled().len());
     assert_eq!(back.default_budget().map(|b| b.id), book.default_budget().map(|b| b.id));
 }
 
@@ -169,7 +169,7 @@ fn converts_to_native_and_back() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn register_running_balance_ends_at_balance() {
     let book = sample_book();
-    for a in &book.accounts {
+    for a in book.accounts() {
         let reg = book.register(a.id);
         let end = reg.last().map_or(a.opening_balance, |(_, b)| *b);
         assert_eq!(end, book.balance(a.id));

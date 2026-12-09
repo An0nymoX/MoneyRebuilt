@@ -102,7 +102,7 @@ fn finds_by_text_amount_category_and_filters() {
 #[test]
 fn replaces_categories_payees_statuses_and_deletes() {
     let mut fx = fixture();
-    let total = |b: &Book| b.accounts.iter().map(|a| b.balance(a.id)).sum::<Amount>();
+    let total = |b: &Book| b.accounts().iter().map(|a| b.balance(a.id)).sum::<Amount>();
     let before = total(&fx.b);
     let exp = fx.b.category_root(CategoryKind::Expense).unwrap();
     let market = fx.b.add_category(exp, "Supermarché").unwrap();
@@ -125,7 +125,7 @@ fn replaces_categories_payees_statuses_and_deletes() {
     // One payee for both Carrefour entries.
     let carrefour = find(&fx.b, &Query { text: "carrefour".into(), ..q() });
     assert_eq!(fx.b.bulk_set_payee(&carrefour, "Carrefour").unwrap(), Bulk { changed: 1, skipped: 0, reconciled: 0 });
-    let p = fx.b.payees.iter().find(|p| p.name == "Carrefour").unwrap().id;
+    let p = fx.b.payees().iter().find(|p| p.name == "Carrefour").unwrap().id;
     assert_eq!(find(&fx.b, &Query { payee: Some(p), ..q() }).len(), 2);
 
     // Statuses, leg by leg.

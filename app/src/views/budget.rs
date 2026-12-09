@@ -74,9 +74,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut BudgetState) -> Option<Action> 
         let sym = doc.default_sym();
 
         let usable: Vec<&Budget> = if doc.editable {
-            book.budgets.iter().filter(|b| !b.simple || b.items.iter().any(|i| !i.amount_per_period.is_zero())).collect()
+            book.budgets().iter().filter(|b| !b.simple || b.items.iter().any(|i| !i.amount_per_period.is_zero())).collect()
         } else {
-            book.budgets.iter().filter(|b| b.items.iter().any(|i| !i.amount_per_period.is_zero())).collect()
+            book.budgets().iter().filter(|b| b.items.iter().any(|i| !i.amount_per_period.is_zero())).collect()
         };
         header(ui, crate::i18n::t("Budget"), crate::i18n::t("Planned versus actual, including scheduled bills — as Money's budget summary"));
         if usable.is_empty() {

@@ -112,14 +112,14 @@ fn create_first_account_from_an_empty_file() {
     shot(&mut h, "account_dialog");
     click(&mut h, "Create account");
     let b = book(&h);
-    assert_eq!(b.accounts.len(), 1);
-    assert_eq!(b.accounts[0].name, "Compte courant");
-    assert_eq!(b.balance(b.accounts[0].id), Amount(12_504_000));
+    assert_eq!(b.accounts().len(), 1);
+    assert_eq!(b.accounts()[0].name, "Compte courant");
+    assert_eq!(b.balance(b.accounts()[0].id), Amount(12_504_000));
     // The new account's register is shown.
     assert!(h.query_by_role_and_label(Role::TextInput, "Payee").is_some(), "register form is visible");
     drop(h);
     let saved = mny_model::store::load(&path, None).unwrap();
-    assert_eq!(saved.accounts.len(), 1, "saved on close");
+    assert_eq!(saved.accounts().len(), 1, "saved on close");
 }
 
 #[test]
@@ -135,8 +135,8 @@ fn enter_payment_with_category_then_autocomplete() {
     click(&mut h, "Enter");
     {
         let b = book(&h);
-        assert_eq!(b.transactions.len(), 1);
-        let t = &b.transactions[0];
+        assert_eq!(b.transactions().len(), 1);
+        let t = &b.transactions()[0];
         assert_eq!(t.amount, Amount(-125_000));
         assert_eq!(t.category, Some(cat(b, "Alimentation : Courses")));
         assert_eq!(b.payee_name(t.payee), "Boulangerie Paul");
@@ -151,9 +151,9 @@ fn enter_payment_with_category_then_autocomplete() {
     fill(&mut h, "Amount", "8,20");
     click(&mut h, "Enter");
     let b = book(&h);
-    assert_eq!(b.transactions.len(), 2);
-    assert!(b.transactions.iter().all(|t| t.category == Some(cat(b, "Alimentation : Courses"))));
-    assert_eq!(b.transactions.iter().map(|t| t.amount).sum::<Amount>(), Amount(-207_000));
+    assert_eq!(b.transactions().len(), 2);
+    assert!(b.transactions().iter().all(|t| t.category == Some(cat(b, "Alimentation : Courses"))));
+    assert_eq!(b.transactions().iter().map(|t| t.amount).sum::<Amount>(), Amount(-207_000));
     shot(&mut h, "register_after_entries");
 }
 
@@ -170,8 +170,8 @@ fn transfer_split_edit_delete_and_undo() {
     click(&mut h, "Enter");
     let (chk, sav) = {
         let b = book(&h);
-        let chk = b.accounts.iter().find(|a| a.name == "Compte courant").unwrap().id;
-        let sav = b.accounts.iter().find(|a| a.name == "Livret A").unwrap().id;
+        let chk = b.accounts().iter().find(|a| a.name == "Compte courant").unwrap().id;
+        let sav = b.accounts().iter().find(|a| a.name == "Livret A").unwrap().id;
         assert_eq!(b.balance(chk), Amount::from_units(800));
         assert_eq!(b.balance(sav), Amount::from_units(200));
         (chk, sav)
@@ -189,7 +189,7 @@ fn transfer_split_edit_delete_and_undo() {
     click(&mut h, "Enter");
     {
         let b = book(&h);
-        let t = b.transactions.iter().find(|t| t.is_split()).expect("split entered");
+        let t = b.transactions().iter().find(|t| t.is_split()).expect("split entered");
         assert_eq!(t.amount, Amount::from_units(-100));
         assert_eq!(t.splits.len(), 2);
         assert_eq!(t.splits[1].category, Some(cat(b, "Transports : Carburant")));
@@ -198,7 +198,7 @@ fn transfer_split_edit_delete_and_undo() {
 
     // Edit the transfer from the savings register: 200 → 250.
     click(&mut h, "Livret A");
-    let tid = book(&h).transactions.iter().find(|t| t.account == sav).unwrap().id;
+    let tid = book(&h).transactions().iter().find(|t| t.account == sav).unwrap().id;
     // Select the row through the table (the category cell names the other account).
     h.get_by_label_contains("Transfer from Compte courant").click();
     h.run();
@@ -226,11 +226,11 @@ fn transfer_split_edit_delete_and_undo() {
         let b = book(&h);
         assert_eq!(b.balance(sav), Amount::ZERO);
         assert_eq!(b.balance(chk), Amount::from_units(900));
-        assert!(!b.transactions.iter().any(|t| t.is_transfer()));
+        assert!(!b.transactions().iter().any(|t| t.is_transfer()));
     }
     drop(h);
     let saved = mny_model::store::load(&path, None).unwrap();
-    assert_eq!(saved.transactions.len(), 1, "only the split remains on disk");
+    assert_eq!(saved.transactions().len(), 1, "only the split remains on disk");
 }
 
 /// A file "dropped" on the window.
@@ -268,11 +268,11 @@ fn import_statement_dropped_on_a_register() {
     click(&mut h, "Import 2");
     {
         let b = book(&h);
-        let chk = b.accounts.iter().find(|a| a.name == "Compte courant").unwrap().id;
-        let sav = b.accounts.iter().find(|a| a.name == "Livret A").unwrap().id;
+        let chk = b.accounts().iter().find(|a| a.name == "Compte courant").unwrap().id;
+        let sav = b.accounts().iter().find(|a| a.name == "Livret A").unwrap().id;
         assert_eq!(b.balance(chk), Amount::from_units(1000 - 200) - Amount(125_000));
         assert_eq!(b.balance(sav), Amount::from_units(200));
-        let t = b.transactions.iter().find(|t| t.account == chk && t.amount == Amount(-125_000)).unwrap();
+        let t = b.transactions().iter().find(|t| t.account == chk && t.amount == Amount(-125_000)).unwrap();
         assert_eq!(b.payee_name(t.payee), "Crêperie");
         assert_eq!(t.category, Some(cat(b, "Alimentation : Restaurants")));
     }
@@ -280,14 +280,14 @@ fn import_statement_dropped_on_a_register() {
     drop_file(&mut h, &qif);
     assert!(h.query_by_label("Import 0").is_some(), "duplicates are unticked");
     click(&mut h, "Cancel");
-    assert_eq!(book(&h).transactions.len(), 3);
+    assert_eq!(book(&h).transactions().len(), 3);
 }
 
 #[test]
 fn bills_record_and_skip() {
     let dir = temp_dir("bills");
     let mut b = two_accounts();
-    let chk = b.accounts[0].id;
+    let chk = b.accounts()[0].id;
     let today = chrono::Local::now().date_naive();
     let mut rent = TxnInput::new(chk, today, Amount::from_units(-650));
     rent.payee = "Agence du Centre".into();
@@ -312,21 +312,21 @@ fn bills_record_and_skip() {
     click(&mut h, "Record");
     {
         let b = book(&h);
-        assert_eq!(b.transactions.len(), 1);
+        assert_eq!(b.transactions().len(), 1);
         assert_eq!(b.balance(chk), Amount::from_units(350));
-        assert_eq!(b.scheduled[0].next_index, 1);
-        assert_eq!(b.scheduled[0].next_date, Some(mny_model::report::add_months(today, 1)));
+        assert_eq!(b.scheduled()[0].next_index, 1);
+        assert_eq!(b.scheduled()[0].next_date, Some(mny_model::report::add_months(today, 1)));
     }
     click(&mut h, "Skip");
-    assert_eq!(book(&h).scheduled[0].next_index, 2);
-    assert_eq!(book(&h).transactions.len(), 1);
+    assert_eq!(book(&h).scheduled()[0].next_index, 2);
+    assert_eq!(book(&h).transactions().len(), 1);
 }
 
 #[test]
 fn cash_flow_forecast_warns_before_an_overdraft() {
     let dir = temp_dir("forecast");
     let mut b = two_accounts();
-    let chk = b.accounts[0].id;
+    let chk = b.accounts()[0].id;
     let today = chrono::Local::now().date_naive();
     let mut tax = TxnInput::new(chk, today + chrono::Duration::days(10), Amount::from_units(-1200));
     tax.payee = "Impôts".into();
@@ -363,7 +363,7 @@ fn cash_flow_forecast_warns_before_an_overdraft() {
 fn reminders_and_automatic_entries_when_a_file_opens() {
     let dir = temp_dir("reminders");
     let mut b = two_accounts();
-    let chk = b.accounts[0].id;
+    let chk = b.accounts()[0].id;
     let today = chrono::Local::now().date_naive();
     let add = |b: &mut Book, payee: &str, units: i64, start: chrono::NaiveDate, auto_enter: Option<u32>| {
         let mut t = TxnInput::new(chk, start, Amount::from_units(units));
@@ -386,7 +386,7 @@ fn reminders_and_automatic_entries_when_a_file_opens() {
     shot(&mut h, "reminders");
     {
         let b = book(&h);
-        assert_eq!(b.transactions.len(), 2, "salaries entered automatically");
+        assert_eq!(b.transactions().len(), 2, "salaries entered automatically");
         assert_eq!(b.balance(chk), Amount::from_units(1000 + 3000));
     }
     assert!(h.query_by_label("🔔 Bills due").is_some(), "reminders shown");
@@ -396,8 +396,8 @@ fn reminders_and_automatic_entries_when_a_file_opens() {
     click(&mut h, "✔ Pay");
     {
         let b = book(&h);
-        assert_eq!(b.transactions.len(), 3);
-        assert!(b.transactions.iter().any(|t| t.date == today + chrono::Duration::days(2) && t.amount == Amount::from_units(-650)));
+        assert_eq!(b.transactions().len(), 3);
+        assert!(b.transactions().iter().any(|t| t.date == today + chrono::Duration::days(2) && t.amount == Amount::from_units(-650)));
     }
     assert!(h.query_by_label("Nothing is due. You're up to date.").is_some());
     click(&mut h, "Close");
@@ -413,7 +413,7 @@ fn reminders_and_automatic_entries_when_a_file_opens() {
 fn find_and_replace_across_accounts() {
     let dir = temp_dir("search");
     let mut b = two_accounts();
-    let (chk, sav) = (b.accounts[0].id, b.accounts[1].id);
+    let (chk, sav) = (b.accounts()[0].id, b.accounts()[1].id);
     let restaurants = cat(&b, "Alimentation : Restaurants");
     let today = chrono::Local::now().date_naive();
     for (acct, payee, units) in [(chk, "Carrefour", -45), (sav, "Carrefour Market", -30), (chk, "Boulangerie", -5)] {
@@ -435,7 +435,7 @@ fn find_and_replace_across_accounts() {
     {
         let b = book(&h);
         let courses = cat(b, "Alimentation : Courses");
-        let by = |p: &str| b.transactions.iter().find(|t| b.payee_name(t.payee) == p).unwrap().category;
+        let by = |p: &str| b.transactions().iter().find(|t| b.payee_name(t.payee) == p).unwrap().category;
         assert_eq!(by("Carrefour"), Some(courses));
         assert_eq!(by("Carrefour Market"), Some(courses));
         assert_eq!(by("Boulangerie"), Some(restaurants));
@@ -443,7 +443,7 @@ fn find_and_replace_across_accounts() {
     // One undo step restores both.
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run();
-    assert!(book(&h).transactions.iter().all(|t| t.category == Some(restaurants)));
+    assert!(book(&h).transactions().iter().all(|t| t.category == Some(restaurants)));
     // Jump to a result in its register.
     let first = h.get_all_by_label("Show in register").next().unwrap();
     first.click();
@@ -456,7 +456,7 @@ fn find_and_replace_across_accounts() {
 fn report_category_shows_its_transactions() {
     let dir = temp_dir("report_detail");
     let mut b = two_accounts();
-    let (chk, sav) = (b.accounts[0].id, b.accounts[1].id);
+    let (chk, sav) = (b.accounts()[0].id, b.accounts()[1].id);
     let today = chrono::Local::now().date_naive();
     let lines = [
         ("Carrefour", -45, Target::Category(cat(&b, "Alimentation : Courses"))),
@@ -513,12 +513,12 @@ fn create_a_loan_and_record_a_payment() {
     click(&mut h, "Create the loan");
     let (loan, chk) = {
         let b = book(&h);
-        let a = b.accounts.iter().find(|a| a.name == "Crédit auto").unwrap();
+        let a = b.accounts().iter().find(|a| a.name == "Crédit auto").unwrap();
         let t = a.loan.as_ref().unwrap();
         assert_eq!(t.payment, Amount(3_593_800));
         assert_eq!(t.interest_category, Some(cat(b, "Frais bancaires : Intérêts payés")));
         assert_eq!(b.balance(a.id), Amount::from_units(-12000));
-        (a.id, b.accounts[0].id)
+        (a.id, b.accounts()[0].id)
     };
     // The loan screen opens.
     assert!(h.query_by_label("Owed today").is_some());
@@ -531,7 +531,7 @@ fn create_a_loan_and_record_a_payment() {
     let b = book(&h);
     assert_eq!(b.balance(loan), Amount::from_units(-12000) + Amount(3_098_800));
     assert_eq!(b.balance(chk), Amount::from_units(1000) - Amount(3_593_800));
-    let paid = b.transactions.iter().find(|t| t.account == chk).unwrap();
+    let paid = b.transactions().iter().find(|t| t.account == chk).unwrap();
     assert_eq!(paid.splits.iter().map(|s| s.amount).collect::<Vec<_>>(), vec![Amount(-3_098_800), Amount(-495_000)]);
 }
 
@@ -589,13 +589,13 @@ fn budget_plan_and_categories() {
     // A new subcategory.
     click(&mut h, "Categories");
     let food = cat(book(&h), "Alimentation");
-    let n = book(&h).categories.len();
+    let n = book(&h).categories().len();
     h.get_all_by_label("+").find(|_| true).unwrap(); // the "add subcategory" buttons exist
     click(&mut h, "+ New category");
     fill(&mut h, "Name", "Animaux");
     click(&mut h, "Add");
-    assert_eq!(book(&h).categories.len(), n + 1);
-    assert!(book(&h).categories.iter().any(|c| c.name == "Animaux" && c.kind == CategoryKind::Expense));
+    assert_eq!(book(&h).categories().len(), n + 1);
+    assert!(book(&h).categories().iter().any(|c| c.name == "Animaux" && c.kind == CategoryKind::Expense));
     let _ = food;
 
     // A budget with one line.
@@ -617,7 +617,7 @@ fn budget_plan_and_categories() {
 fn reconcile_against_a_statement() {
     let dir = temp_dir("reconcile");
     let mut b = two_accounts();
-    let chk = b.accounts[0].id;
+    let chk = b.accounts()[0].id;
     let day = chrono::Local::now().date_naive() - chrono::Duration::days(3);
     for (payee, units) in [("EDF", -80), ("Orange", -20), ("Pharmacie", -15)] {
         let mut t = TxnInput::new(chk, day, Amount::from_units(units));
@@ -637,7 +637,7 @@ fn reconcile_against_a_statement() {
     shot(&mut h, "reconcile");
     click(&mut h, "Finish");
     let b = book(&h);
-    let status = |p: &str| b.transactions.iter().find(|t| b.payee_name(t.payee) == p).unwrap().status;
+    let status = |p: &str| b.transactions().iter().find(|t| b.payee_name(t.payee) == p).unwrap().status;
     assert_eq!(status("EDF"), mny_model::Status::Reconciled);
     assert_eq!(status("Orange"), mny_model::Status::Reconciled);
     assert_eq!(status("Pharmacie"), mny_model::Status::Uncleared);
@@ -646,7 +646,7 @@ fn reconcile_against_a_statement() {
 /// Two accounts, with an 80 € EDF bill in checking already Reconciled.
 fn reconciled_bill() -> Book {
     let mut b = two_accounts();
-    let mut t = TxnInput::new(b.accounts[0].id, chrono::Local::now().date_naive() - chrono::Duration::days(3), Amount::from_units(-80));
+    let mut t = TxnInput::new(b.accounts()[0].id, chrono::Local::now().date_naive() - chrono::Duration::days(3), Amount::from_units(-80));
     t.payee = "EDF".into();
     t.status = mny_model::Status::Reconciled;
     b.add_transaction(&t).unwrap();
@@ -665,7 +665,7 @@ fn unreconcile_from_the_register_context_menu() {
     assert!(h.query_by_label("Unreconcile this transaction?").is_some(), "asks for confirmation");
     shot(&mut h, "unreconcile_confirm");
     click(&mut h, "Unreconcile");
-    let status = |h: &Harness<'_, MoneyApp>| book(h).transactions[0].status;
+    let status = |h: &Harness<'_, MoneyApp>| book(h).transactions()[0].status;
     assert_eq!(status(&h), mny_model::Status::Cleared);
     // Undoable like any other edit.
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
@@ -685,10 +685,10 @@ fn a_refused_edit_offers_unreconcile_and_edit() {
     fill(&mut h, "Amount", "85");
     click(&mut h, "Save changes");
     assert!(h.query_by_label("Unreconcile and edit?").is_some(), "the refusal is explained");
-    assert_eq!(book(&h).transactions[0].amount, Amount::from_units(-80), "nothing changed yet");
+    assert_eq!(book(&h).transactions()[0].amount, Amount::from_units(-80), "nothing changed yet");
     shot(&mut h, "unreconcile_and_edit");
     click(&mut h, "Unreconcile and save");
-    let t = &book(&h).transactions[0];
+    let t = &book(&h).transactions()[0];
     assert_eq!(t.amount, Amount::from_units(-85));
     assert_eq!(t.status, mny_model::Status::Cleared);
 }
@@ -699,7 +699,7 @@ fn buy_and_sell_in_an_investment_account() {
     let mut b = two_accounts();
     let pea = b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
     let cash = b.investment_cash(pea).expect("cash account created with it");
-    let chk = b.accounts[0].id;
+    let chk = b.accounts()[0].id;
     let mut t = TxnInput::new(chk, chrono::Local::now().date_naive(), Amount::from_units(-500));
     t.target = Target::Transfer(cash);
     b.add_transaction(&t).unwrap();
@@ -758,7 +758,7 @@ fn edit_a_money_file_in_place() {
     let db = mny_jet::Database::open(&path, None).unwrap();
     assert!(db.verify().unwrap().is_empty());
     let book = Book::from_database(&db).unwrap();
-    let t = book.transactions.iter().find(|t| book.payee_name(t.payee) == "Écrit par MoneyRebuilt").expect("payment written");
+    let t = book.transactions().iter().find(|t| book.payee_name(t.payee) == "Écrit par MoneyRebuilt").expect("payment written");
     assert_eq!(t.amount, Amount(-421_000));
     assert_eq!(t.account, 2);
     // A backup was taken before the first write.
@@ -772,10 +772,10 @@ fn transfer_form_offers_the_models_transfer_targets() {
     let closed = b.add_account(&AccountInput::new("Ancien livret", AccountKind::Bank)).unwrap();
     b.set_account_closed(closed, true).unwrap();
     b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
-    let chk = b.accounts.iter().find(|a| a.name == "Compte courant").unwrap().id;
+    let chk = b.accounts().iter().find(|a| a.name == "Compte courant").unwrap().id;
     let want: Vec<String> = b.transfer_targets(chk).iter().map(|a| a.name.clone()).collect();
     assert_eq!(want, ["Livret A", "PEA (Liquidités)"]);
-    let names: Vec<String> = b.accounts.iter().map(|a| a.name.clone()).collect();
+    let names: Vec<String> = b.accounts().iter().map(|a| a.name.clone()).collect();
 
     let dir = temp_dir("transfer_targets");
     let path = save(&b, &dir);
@@ -789,4 +789,57 @@ fn transfer_form_offers_the_models_transfer_targets() {
     // Opening the list adds one entry per target, and nothing else.
     let offered: Vec<&String> = names.iter().zip(&before).filter(|(n, b)| count(&h, n) > **b).map(|(n, _)| n).collect();
     assert_eq!(offered, want.iter().collect::<Vec<_>>());
+}
+
+/// The register's rows, top to bottom: the texts of the labels on each row
+/// holding one of `payees` (rows are told apart by their height on screen).
+fn register_rows(h: &Harness<'_, MoneyApp>, payees: &[&str]) -> Vec<Vec<String>> {
+    let labels: Vec<(f64, String)> = h
+        .get_all_by_role(Role::Label)
+        .filter_map(|n| {
+            let n = n.accesskit_node();
+            Some((n.bounding_box()?.y0, n.label().or_else(|| n.value())?))
+        })
+        .collect();
+    let mut rows: Vec<(f64, Vec<String>)> = labels
+        .iter()
+        .filter(|(_, text)| payees.contains(&text.as_str()))
+        .map(|(y, _)| (*y, labels.iter().filter(|(y2, _)| (y2 - y).abs() < 2.0).map(|(_, t)| t.clone()).collect()))
+        .collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+#[test]
+fn an_older_transaction_entered_while_the_register_is_open_lands_on_its_own_row() {
+    let dir = temp_dir("older");
+    let mut b = two_accounts();
+    let chk = b.accounts[0].id;
+    let today = chrono::Local::now().date_naive();
+    for (payee, days, units) in [("Alpha", 10, -100), ("Bravo", 5, -50)] {
+        let mut t = TxnInput::new(chk, today - chrono::Duration::days(days), Amount::from_units(units));
+        t.payee = payee.into();
+        b.add_transaction(&t).unwrap();
+    }
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Compte courant");
+    let payees = ["Older", "Alpha", "Bravo"];
+    assert_eq!(register_rows(&h, &payees).len(), 2, "register shows the two entries");
+
+    // Enter a transaction dated before the others: it sorts first in the book.
+    let older = h.state().doc().unwrap().fmt.date(today - chrono::Duration::days(60));
+    fill(&mut h, "Date", &older);
+    fill(&mut h, "Payee", "Older");
+    fill(&mut h, "Amount", "200");
+    click(&mut h, "Enter");
+    h.run();
+
+    let rows = register_rows(&h, &payees);
+    let payee_of = |row: &[String]| payees.iter().find(|p| row.iter().any(|t| t == *p)).copied();
+    assert_eq!(rows.iter().map(|r| payee_of(r)).collect::<Vec<_>>(), [Some("Older"), Some("Alpha"), Some("Bravo")]);
+    // Running balances follow the rows: 1 000 − 200, − 100, − 50.
+    for (row, balance) in rows.iter().zip(["800,00", "700,00", "650,00"]) {
+        assert!(row.iter().any(|t| t.starts_with(balance)), "row {row:?} shows balance {balance}");
+    }
 }

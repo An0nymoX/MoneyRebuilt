@@ -38,11 +38,11 @@ fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
 #[ignore = "needs Money 2005 sample.mny"]
 fn size_and_shape() {
     let (book, exp) = fixture();
-    assert_eq!(book.transactions.len(), exp.posted);
+    assert_eq!(book.transactions().len(), exp.posted);
     assert!(exp.posted > 5_000, "a big file: {} posted transactions", exp.posted);
-    assert_eq!(book.transactions.iter().filter(|t| t.is_split()).count(), exp.split_parents);
-    assert_eq!(book.skipped, 0);
-    assert_eq!(book.accounts.len(), exp.balances.len());
+    assert_eq!(book.transactions().iter().filter(|t| t.is_split()).count(), exp.split_parents);
+    assert_eq!(book.skipped(), 0);
+    assert_eq!(book.accounts().len(), exp.balances.len());
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn native_round_trip_and_edit_after_import() {
         assert_eq!(b.balance(*id), Amount(*bal), "{}", exp.names[id]);
     }
     // Every transfer in the imported data is linked, so it can be edited.
-    let t = b.transactions.iter().rev().find(|t| t.transfer.is_some() && t.splits.is_empty() && t.trade.is_none()).unwrap().id;
+    let t = b.transactions().iter().rev().find(|t| t.transfer.is_some() && t.splits.is_empty() && t.trade.is_none()).unwrap().id;
     let mut input = b.input_for(t).unwrap();
     let before = (
         b.balance(input.account),
@@ -73,10 +73,11 @@ fn native_round_trip_and_edit_after_import() {
     assert_eq!(b.balance(other), before.1 + Amount::from_units(1));
     // Mortgage payments (split with a transfer line) delete as one unit
     // (a Reconciled one is final, so take one that is not).
-    let pay = b.transactions.iter().find(|t| t.splits.iter().any(|s| s.transfer == Some(MORTGAGE)) && b.reconciled_legs(t.id).is_empty()).unwrap().id;
-    let n = b.transactions.len();
+    let pay =
+        b.transactions().iter().find(|t| t.splits.iter().any(|s| s.transfer == Some(MORTGAGE)) && b.reconciled_legs(t.id).is_empty()).unwrap().id;
+    let n = b.transactions().len();
     b.delete_transaction(pay).unwrap();
-    assert_eq!(b.transactions.len(), n - 2);
+    assert_eq!(b.transactions().len(), n - 2);
 }
 
 #[test]
@@ -160,9 +161,9 @@ fn loan_and_card_balances() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn bills_progress_and_end() {
     let (book, exp) = fixture();
-    assert_eq!(book.scheduled.len(), exp.bills.len());
+    assert_eq!(book.scheduled().len(), exp.bills.len());
     for (id, b) in &exp.bills {
-        let s = book.scheduled.iter().find(|s| s.id == *id).expect("bill loaded");
+        let s = book.scheduled().iter().find(|s| s.id == *id).expect("bill loaded");
         assert_eq!(s.next_index, b.paid, "{}: paid occurrences", b.name);
         assert_eq!(s.finished, b.finished, "{}: finished", b.name);
         assert_eq!(s.next_date, b.next, "{}: next date", b.name);
