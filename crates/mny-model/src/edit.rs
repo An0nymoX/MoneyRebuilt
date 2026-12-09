@@ -42,6 +42,12 @@ fn invalid<T>(msg: impl Into<String>) -> Result<T, EditError> {
 
 pub type EditResult<T> = Result<T, EditError>;
 
+/// Whether money can be transferred into or out of `a` directly. An
+/// investment account holds securities; its cash account holds the money.
+fn holds_transfers(a: &Account) -> bool {
+    a.kind != AccountKind::Investment
+}
+
 /// Where a transaction (or a split line) goes.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Target {
@@ -157,12 +163,27 @@ impl Book {
                 if a == account {
                     return invalid("a transfer needs two different accounts");
                 }
-                if other.kind == AccountKind::Investment {
+                if !holds_transfers(other) {
                     return invalid("transfer to the investment account's cash account instead");
                 }
                 Ok(())
             }
         }
+    }
+
+    /// Open accounts that can take part in a **Transfer**, in the order the
+    /// forms show them: by account group, then by name. Investment accounts
+    /// are left out: they are reached through their cash account.
+    pub fn transfer_accounts(&self) -> Vec<&Account> {
+        let mut v: Vec<&Account> = self.accounts.iter().filter(|a| !a.closed && holds_transfers(a)).collect();
+        v.sort_by_key(|a| (a.kind.group(), a.name.to_lowercase()));
+        v
+    }
+
+    /// Accounts a **Transfer** from `from` can go to: the
+    /// [`transfer_accounts`](Self::transfer_accounts) other than `from`.
+    pub fn transfer_targets(&self, from: AccountId) -> Vec<&Account> {
+        self.transfer_accounts().into_iter().filter(|a| a.id != from).collect()
     }
 
     /// Builds a transaction and its transfer legs. `reuse` maps an account

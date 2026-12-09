@@ -473,8 +473,10 @@ impl Frequency {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self.code {
+    /// English label, the same on every screen ("Monthly", "Every 2 weeks").
+    /// A multiplier without a name of its own reads "Every 3 × weekly".
+    pub fn label(self) -> String {
+        let unit = match self.code {
             0 => "once",
             1 => "daily",
             2 => "weekly",
@@ -482,7 +484,28 @@ impl Frequency {
             4 => "quarterly",
             5 => "yearly",
             _ => "custom",
-        }
+        };
+        let n = if self.count > 0.0 { self.count } else { 1.0 };
+        let named = |c: f64| (n - c).abs() < 1e-9;
+        let name = match self.code {
+            0 => Some("Once"),
+            _ if named(1.0) => Some(match self.code {
+                1 => "Daily",
+                2 => "Weekly",
+                3 => "Monthly",
+                4 => "Quarterly",
+                5 => "Yearly",
+                _ => "Custom",
+            }),
+            2 if named(2.0) => Some("Every 2 weeks"),
+            2 if named(4.0) => Some("Every 4 weeks"),
+            3 if named(2.0) => Some("Every 2 months"),
+            3 if named(4.0) => Some("Every 4 months"),
+            3 if named(6.0) => Some("Every 6 months"),
+            5 if named(2.0) => Some("Every 2 years"),
+            _ => None,
+        };
+        name.map_or_else(|| format!("Every {n} × {unit}"), str::to_string)
     }
 }
 

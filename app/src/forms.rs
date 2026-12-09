@@ -6,7 +6,7 @@ use std::hash::Hash;
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{self, Align, Id, Key, Layout, Modifiers, PopupCloseBehavior, Response, RichText, SetOpenCommand, Ui};
 use mny_model::report::PeriodPreset;
-use mny_model::{Account, AccountId, AccountKind, Book, CategoryId, CategoryKind, Target};
+use mny_model::{Account, AccountId, Book, CategoryId, CategoryKind, Frequency, Target};
 
 use crate::fmt::Fmt;
 use crate::theme::pal;
@@ -275,7 +275,7 @@ pub fn target_choices(book: &Book, transfers_from: Option<AccountId>, kind: Opti
     }
     if let Some(from) = transfers_from {
         let mut first = true;
-        for a in transfer_accounts(book, from) {
+        for a in book.transfer_targets(from) {
             out.push(Choice {
                 value: Target::Transfer(a.id),
                 label: crate::trf!("→ {}", a.name),
@@ -289,12 +289,9 @@ pub fn target_choices(book: &Book, transfers_from: Option<AccountId>, kind: Opti
     out
 }
 
-/// Accounts a transfer from `from` can go to: open, holding money, not
-/// `from` itself (investment accounts are reached through their cash).
-pub fn transfer_accounts(book: &Book, from: AccountId) -> Vec<&Account> {
-    let mut v: Vec<&Account> = book.accounts.iter().filter(|a| a.id != from && !a.closed && a.kind != AccountKind::Investment).collect();
-    v.sort_by_key(|a| (a.kind.group(), a.name.to_lowercase()));
-    v
+/// The model's frequency label, translated.
+pub fn frequency_label(f: Frequency) -> String {
+    crate::i18n::tr_dyn(&f.label())
 }
 
 /// Display text of a target.
