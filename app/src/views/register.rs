@@ -554,7 +554,9 @@ fn header(ui: &mut Ui, doc: &Doc, acct: &mny_model::Account) -> bool {
         });
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             ui.vertical(|ui| {
-                let value = book.account_value(acct_id, doc.as_of);
+                // An ordinary register ends on its last running balance, future
+                // lines included; an investment account is valued as of the day.
+                let value = if acct.kind == AccountKind::Investment { book.account_value(acct_id, doc.as_of) } else { book.balance(acct_id) };
                 ui.with_layout(Layout::top_down(Align::Max), |ui| {
                     if acct.is_watch_list() {
                         ui.label(weak(ui, crate::i18n::t("Securities followed, no money held")).size(12.0));
@@ -1045,7 +1047,7 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                         ui.add_space(40.0);
                         ui.vertical(|ui| {
                             ui.label(weak(ui, crate::trf!("Cash — {}", cash.name)).size(12.0));
-                            ui.label(money_rich(p, fmt, book.balance(cash.id), doc.sym(cash.id)).size(18.0).strong());
+                            ui.label(money_rich(p, fmt, book.balance_on(cash.id, doc.as_of), doc.sym(cash.id)).size(18.0).strong());
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui.button(crate::i18n::t("Open cash register →")).clicked() {
