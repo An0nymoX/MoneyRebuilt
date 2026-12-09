@@ -4,7 +4,6 @@ use std::collections::HashMap;
 
 use chrono::NaiveDate;
 use eframe::egui::{self, Align, Layout, RichText, Ui};
-use mny_model::report::category_lines;
 use mny_model::{Amount, CategoryId, CategoryKind, PayeeId};
 
 use crate::app::{Action, Doc, Outcome};
@@ -57,31 +56,7 @@ pub fn categories(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Act
         header(ui, crate::i18n::t("Categories"), &crate::trf!("{} categories", book.categories.iter().filter(|c| c.level > 0).count()));
 
         // All-time totals, rolled up the tree.
-        let mut own: HashMap<CategoryId, (Amount, usize)> = HashMap::new();
-        for t in &book.transactions {
-            for (c, a) in category_lines(t) {
-                if let Some(c) = c {
-                    let e = own.entry(c).or_default();
-                    e.0 += a;
-                    e.1 += 1;
-                }
-            }
-        }
-        let mut rolled: HashMap<CategoryId, (Amount, usize)> = own.clone();
-        for (&c, &(a, n)) in &own {
-            let mut cur = book.category(c).and_then(|x| x.parent);
-            let mut guard = 0;
-            while let Some(pid) = cur {
-                let e = rolled.entry(pid).or_default();
-                e.0 += a;
-                e.1 += n;
-                cur = book.category(pid).and_then(|x| x.parent);
-                guard += 1;
-                if guard > 16 {
-                    break;
-                }
-            }
-        }
+        let rolled = book.category_totals();
 
         ui.add(egui::TextEdit::singleline(&mut st.cat_filter).hint_text(crate::i18n::t("🔍  Filter categories")).desired_width(280.0))
             .accessible_name(crate::i18n::t("Filter categories"));
@@ -120,7 +95,7 @@ pub fn categories(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Act
                             if !needle.is_empty() && !forms::fold(&book.category_path(c.id)).contains(&needle) {
                                 continue;
                             }
-                            let (amt, n) = rolled.get(&c.id).copied().unwrap_or_default();
+                            let mny_model::Rollup { total: amt, count: n } = rolled.get(&c.id).copied().unwrap_or_default();
                             ui.horizontal(|ui| {
                                 ui.add_space(depth as f32 * 18.0);
                                 let mut text = RichText::new(&c.name);

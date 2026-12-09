@@ -99,3 +99,45 @@ fn details_add_up_to_the_totals_on_money_files() {
         }
     }
 }
+
+#[test]
+fn a_parent_category_total_in_the_list_equals_the_report() {
+    let mut b = Book::new_empty(0x040C);
+    let chk = b.add_account(&AccountInput::new("Compte courant", AccountKind::Bank)).unwrap();
+    let exp = b.category_root(CategoryKind::Expense).unwrap();
+    let food = b.add_category(exp, "Nourriture").unwrap();
+    let grocery = b.add_category(food, "Épicerie").unwrap();
+    let organic = b.add_category(grocery, "Bio").unwrap();
+    for (target, amount) in [(organic, -30), (grocery, -20), (food, -12), (grocery, 5)] {
+        let mut t = TxnInput::new(chk, d(2026, 1, 5), u(amount));
+        t.target = Target::Category(target);
+        b.add_transaction(&t).unwrap();
+    }
+    let all_time = Period { start: d(2000, 1, 1), end: d(2100, 12, 31) };
+    let report = by_category(&b, all_time, &AccountFilter::default(), CategoryKind::Expense, true);
+    let reported = report.iter().find(|c| c.category == Some(food)).unwrap();
+    let listed = b.category_totals()[&food];
+    assert_eq!((listed.total, listed.count), (u(-57), 4));
+    assert_eq!((-reported.total, reported.count), (listed.total, listed.count));
+}
+
+#[test]
+fn reports_count_uncategorised_lines_by_sign_and_leave_transfers_out() {
+    let mut b = Book::new_empty(0x040C);
+    let chk = b.add_account(&AccountInput::new("Compte courant", AccountKind::Bank)).unwrap();
+    let sav = b.add_account(&AccountInput::new("Livret A", AccountKind::Bank)).unwrap();
+    b.add_transaction(&TxnInput::new(chk, d(2026, 3, 2), u(20))).unwrap();
+    b.add_transaction(&TxnInput::new(chk, d(2026, 3, 3), u(-7))).unwrap();
+    let mut t = TxnInput::new(chk, d(2026, 3, 4), u(-300));
+    t.target = Target::Transfer(sav);
+    b.add_transaction(&t).unwrap();
+
+    let march = Period::month(2026, 3);
+    let f = AccountFilter::default();
+    let flow = mny_model::report::monthly_cash_flow(&b, march, &f);
+    assert_eq!((flow[0].income, flow[0].expense), (u(20), u(7)));
+    let income = by_category(&b, march, &f, CategoryKind::Income, true);
+    let expense = by_category(&b, march, &f, CategoryKind::Expense, true);
+    assert_eq!(income.iter().map(|c| (c.category, c.total)).collect::<Vec<_>>(), vec![(None, u(20))]);
+    assert_eq!(expense.iter().map(|c| (c.category, c.total)).collect::<Vec<_>>(), vec![(None, u(7))]);
+}
