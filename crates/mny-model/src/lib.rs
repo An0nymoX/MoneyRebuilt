@@ -20,6 +20,7 @@ pub mod forecast;
 mod load;
 pub mod loan;
 pub mod mnysave;
+pub mod money;
 pub mod performance;
 pub mod report;
 pub mod search;
@@ -52,19 +53,6 @@ pub enum AccountKind {
 }
 
 impl AccountKind {
-    pub fn from_code(at: i32) -> Self {
-        match at {
-            0 => Self::Bank,
-            1 => Self::CreditCard,
-            2 => Self::Cash,
-            3 => Self::Asset,
-            4 => Self::Liability,
-            5 => Self::Investment,
-            6 => Self::Loan,
-            n => Self::Other(n),
-        }
-    }
-
     /// Sort order and grouping used in the account list.
     pub fn group(self) -> AccountGroup {
         match self {
@@ -187,14 +175,6 @@ pub enum Status {
 }
 
 impl Status {
-    fn from_code(cs: i32) -> Self {
-        match cs {
-            1 => Self::Cleared,
-            2 => Self::Reconciled,
-            _ => Self::Uncleared,
-        }
-    }
-
     pub fn marker(self) -> &'static str {
         match self {
             Self::Uncleared => "",
@@ -231,8 +211,7 @@ pub mod grftt {
     pub const SCHEDULED: u32 = 0x20_0000;
 }
 
-/// Investment action (`TRN.act`). Codes 1–3 are confirmed from data; the
-/// others follow the order of Money's action list and are inferred.
+/// Investment action. Its Money codes are in [`money::codes::invest_action`].
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum InvestAction {
     Buy,
@@ -248,21 +227,6 @@ pub enum InvestAction {
 }
 
 impl InvestAction {
-    pub fn from_code(act: i32) -> Self {
-        match act {
-            1 => Self::Buy,
-            2 => Self::Sell,
-            3 => Self::Dividend,
-            4 => Self::Interest,
-            5 => Self::ReturnOfCapital,
-            6 => Self::ReinvestDividend,
-            7 => Self::ReinvestInterest,
-            8 => Self::RemoveShares,
-            9 => Self::AddShares,
-            n => Self::Other(n),
-        }
-    }
-
     /// +1 adds shares, -1 removes them, 0 leaves the position unchanged.
     pub fn share_direction(self) -> i32 {
         match self {
