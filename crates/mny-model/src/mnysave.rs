@@ -1105,6 +1105,8 @@ fn write_budgets(t: &mut Tables, book: &Book) {
             if let Some(o) = &original {
                 touch(tb, o, &mut row);
             }
+            // Changing an item dates the budget too.
+            put_date(tb, &mut row, "dtSerial", b.modified);
             rows.push(row);
         }
         keep_order(tb, &mut rows, "hbgt");
@@ -1171,89 +1173,105 @@ fn write_budgets(t: &mut Tables, book: &Book) {
 
 // ---- checking -------------------------------------------------------------------
 
-/// Compares what was meant to be saved with what was read back.
-fn compare(want: &Book, got: &Book) -> Result<(), String> {
-    let mut wa: Vec<_> = want.accounts.iter().map(|a| (a.id, a.name.trim().to_string(), a.kind, a.opening_balance, a.closed, a.related)).collect();
-    let mut ga: Vec<_> = got.accounts.iter().map(|a| (a.id, a.name.clone(), a.kind, a.opening_balance, a.closed, a.related)).collect();
-    wa.sort_by_key(|a| a.0);
-    ga.sort_by_key(|a| a.0);
-    if wa != ga {
-        return Err(first_diff("accounts", &wa, &ga));
-    }
-    let mut wp: Vec<_> = want.payees.iter().map(|p| (p.id, p.name.trim().to_string())).collect();
-    let mut gp: Vec<_> = got.payees.iter().map(|p| (p.id, p.name.clone())).collect();
-    wp.sort();
-    gp.sort();
-    if wp != gp {
-        return Err(first_diff("payees", &wp, &gp));
-    }
-    let mut wc: Vec<_> = want.categories.iter().map(|c| (c.id, c.name.trim().to_string(), c.parent, c.hidden)).collect();
-    let mut gc: Vec<_> = got.categories.iter().map(|c| (c.id, c.name.clone(), c.parent, c.hidden)).collect();
-    wc.sort_by_key(|c| c.0);
-    gc.sort_by_key(|c| c.0);
-    if wc != gc {
-        return Err(first_diff("categories", &wc, &gc));
-    }
-    let txn = |x: &Transaction| {
-        (
-            (x.id, x.account, x.date, x.amount),
-            (x.payee, x.category, x.transfer, x.security),
-            (x.memo.trim().to_string(), x.number.trim().to_string(), x.status),
-            x.splits.iter().map(|s| (s.id, s.category, s.transfer, s.amount, s.memo.trim().to_string())).collect::<Vec<_>>(),
-            x.trade.map(|t| (action_code(t.action), t.quantity.to_bits(), t.price.to_bits(), t.commission)),
-        )
-    };
-    let mut wt: Vec<_> = want.transactions.iter().map(txn).collect();
-    let mut gt: Vec<_> = got.transactions.iter().map(txn).collect();
-    wt.sort_by_key(|x| x.0.0);
-    gt.sort_by_key(|x| x.0.0);
-    if wt != gt {
-        return Err(first_diff("transactions", &wt, &gt));
-    }
-    let bill =
-        |s: &Scheduled| (s.id, txn(&s.template), s.frequency.code, s.frequency.count.to_bits(), s.start, s.next_index, s.max_count, s.end_date);
-    let mut wb: Vec<_> = want.scheduled.iter().map(bill).collect();
-    let mut gb: Vec<_> = got.scheduled.iter().map(bill).collect();
-    wb.sort_by_key(|b| b.0);
-    gb.sort_by_key(|b| b.0);
-    if wb != gb {
-        return Err(first_diff("scheduled transactions", &wb, &gb));
-    }
-    let budget = |b: &Budget| {
-        let mut items: Vec<_> = b.items.iter().map(|i| (i.category, i.amount_per_period, i.frequency.code, i.frequency.count.to_bits())).collect();
-        items.sort();
-        (b.id, b.simple, items)
-    };
-    let mut wg: Vec<_> = want.budgets.iter().map(budget).collect();
-    let mut gg: Vec<_> = got.budgets.iter().map(budget).collect();
-    wg.sort_by_key(|b| b.0);
-    gg.sort_by_key(|b| b.0);
-    if wg != gg {
-        return Err(first_diff("budgets", &wg, &gg));
-    }
-    let mut ws: Vec<_> = want.securities.iter().map(|s| (s.id, s.name.trim().to_string(), s.symbol.trim().to_string())).collect();
-    let mut gs: Vec<_> = got.securities.iter().map(|s| (s.id, s.name.clone(), s.symbol.clone())).collect();
-    ws.sort();
-    gs.sort();
-    if ws != gs {
-        return Err(first_diff("securities", &ws, &gs));
-    }
-    let prices = |b: &Book| {
-        let mut v: Vec<(i32, NaiveDate, u64)> = b.prices.iter().flat_map(|(s, l)| l.iter().map(move |(d, p)| (*s, *d, p.to_bits()))).collect();
-        v.sort();
-        v.dedup_by_key(|x| (x.0, x.1));
-        v
-    };
-    let (wpx, gpx) = (prices(want), prices(got));
-    if wpx != gpx {
-        return Err(first_diff("prices", &wpx, &gpx));
-    }
-    Ok(())
+/// A value the read-back check leaves out, and why. `field` and `reason`
+/// are there for the reader of [`NOT_COMPARED`].
+#[allow(dead_code)]
+struct NotCompared {
+    /// Entity and field, as named in a mismatch message.
+    field: &'static str,
+    /// Why it legitimately differs after a round trip.
+    reason: &'static str,
+    /// Resets it on both sides before comparing.
+    clear: fn(&mut Book),
 }
 
-fn first_diff<T: std::fmt::Debug + PartialEq>(what: &str, want: &[T], got: &[T]) -> String {
-    match want.iter().zip(got).find(|(a, b)| a != b) {
-        Some((a, b)) => format!("{what}: expected {a:?}, read {b:?}"),
-        None => format!("{what}: {} expected, {} read", want.len(), got.len()),
+/// Everything the read-back check does not compare. Any other field of the
+/// book, including one added later, is compared.
+const NOT_COMPARED: &[NotCompared] =
+    &[NotCompared { field: "skipped", reason: "only kept in memory: the count of lines skipped while loading", clear: |b| b.skipped = 0 }];
+
+/// Compares what was meant to be saved with what was read back: the whole
+/// book, entity by entity, after trimming text (the saver trims it) and
+/// leaving out [`NOT_COMPARED`]. The error names the first difference.
+fn compare(want: &Book, got: &Book) -> Result<(), String> {
+    match first_difference("", &snapshot(want)?, &snapshot(got)?) {
+        Some(diff) => Err(diff),
+        None => Ok(()),
     }
+}
+
+/// The book as compared: exclusions cleared, the saver's own normalizations
+/// applied, lists without ids in a stable order, text trimmed.
+fn snapshot(book: &Book) -> Result<serde_json::Value, String> {
+    let mut b = book.clone();
+    for x in NOT_COMPARED {
+        (x.clear)(&mut b);
+    }
+    // The saver writes the file's default currency for an account without one.
+    for a in &mut b.accounts {
+        a.currency = a.currency.or(b.info.default_currency);
+    }
+    for prices in b.prices.values_mut() {
+        prices.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)));
+        prices.dedup_by_key(|p| p.0);
+    }
+    b.prices.retain(|_, p| !p.is_empty());
+    for budget in &mut b.budgets {
+        // Items have no id: Money keeps them by (category, name).
+        budget.items.sort_by(|x, y| (x.category, x.name.trim()).cmp(&(y.category, y.name.trim())));
+    }
+    let mut v = serde_json::to_value(&b).map_err(|e| format!("cannot compare: {e}"))?;
+    trim_text(&mut v);
+    Ok(v)
+}
+
+fn trim_text(v: &mut serde_json::Value) {
+    use serde_json::Value as J;
+    match v {
+        J::String(s) => *s = s.trim().to_string(),
+        J::Array(items) => items.iter_mut().for_each(trim_text),
+        J::Object(fields) => fields.values_mut().for_each(trim_text),
+        _ => {}
+    }
+}
+
+/// The first difference between two snapshots, as `path: expected …, read …`.
+/// Entities (objects with an `id`) are matched by id, so the path names the
+/// entity: `accounts[id 5].credit_limit`.
+fn first_difference(path: &str, want: &serde_json::Value, got: &serde_json::Value) -> Option<String> {
+    use serde_json::Value as J;
+    let at = |key: &str| if path.is_empty() { key.to_string() } else { format!("{path}.{key}") };
+    match (want, got) {
+        (J::Object(w), J::Object(g)) => {
+            let null = J::Null;
+            let mut keys: Vec<&String> = w.keys().chain(g.keys()).collect();
+            keys.sort();
+            keys.dedup();
+            keys.into_iter().find_map(|k| first_difference(&at(k), w.get(k).unwrap_or(&null), g.get(k).unwrap_or(&null)))
+        }
+        (J::Array(w), J::Array(g)) if is_entity_list(w) && is_entity_list(g) => {
+            let id = |e: &J| e.get("id").cloned().unwrap_or_default();
+            for e in w {
+                match g.iter().find(|x| id(x) == id(e)) {
+                    Some(x) => {
+                        if let Some(d) = first_difference(&format!("{path}[id {}]", id(e)), e, x) {
+                            return Some(d);
+                        }
+                    }
+                    None => return Some(format!("{path}[id {}]: expected {e}, not read back", id(e))),
+                }
+            }
+            g.iter().find(|x| !w.iter().any(|e| id(e) == id(x))).map(|x| format!("{path}[id {}]: not expected, read {x}", id(x)))
+        }
+        (J::Array(w), J::Array(g)) if w.len() == g.len() => {
+            w.iter().zip(g).enumerate().find_map(|(i, (a, b))| first_difference(&format!("{path}[{i}]"), a, b))
+        }
+        (J::Array(w), J::Array(g)) => Some(format!("{path}: expected {} items, read {}: expected {want}, read {got}", w.len(), g.len())),
+        _ if want == got => None,
+        _ => Some(format!("{path}: expected {want}, read {got}")),
+    }
+}
+
+fn is_entity_list(items: &[serde_json::Value]) -> bool {
+    !items.is_empty() && items.iter().all(|e| e.get("id").is_some())
 }

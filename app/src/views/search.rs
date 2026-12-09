@@ -3,11 +3,12 @@
 
 use std::collections::HashSet;
 
-use chrono::{Datelike, Months, NaiveDate};
+use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
+use mny_model::report::{Period, PeriodPreset};
 use mny_model::search::{Bulk, Kind, Query, find};
-use mny_model::{AccountId, Amount, CategoryId, PayeeId, Status, TxnId};
+use mny_model::{AccountId, Amount, Book, CategoryId, PayeeId, Status, TxnId};
 
 use crate::app::{Action, Doc, Outcome};
 use crate::forms::{self, Choice};
@@ -15,44 +16,35 @@ use crate::theme::pal;
 use crate::views::header;
 use crate::widgets::{card, money_rich, weak};
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum Period {
-    #[default]
-    All,
-    ThisMonth,
-    LastMonth,
-    ThisYear,
-    LastYear,
-    Last12,
+/// The dates Find searches: a preset, or dates of the user's own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dates {
+    Preset(PeriodPreset),
     Custom,
 }
 
-impl Period {
-    const ALL: [Period; 7] = [Self::All, Self::ThisMonth, Self::LastMonth, Self::ThisYear, Self::LastYear, Self::Last12, Self::Custom];
+impl Dates {
+    const ALL: [Dates; 7] = [
+        Self::Preset(PeriodPreset::AllDates),
+        Self::Preset(PeriodPreset::ThisMonth),
+        Self::Preset(PeriodPreset::LastMonth),
+        Self::Preset(PeriodPreset::ThisYear),
+        Self::Preset(PeriodPreset::LastYear),
+        Self::Preset(PeriodPreset::Last12Months),
+        Self::Custom,
+    ];
 
     fn label(self) -> &'static str {
         match self {
-            Period::All => crate::i18n::t("All dates"),
-            Period::ThisMonth => crate::i18n::t("This month"),
-            Period::LastMonth => crate::i18n::t("Last month"),
-            Period::ThisYear => crate::i18n::t("This year"),
-            Period::LastYear => crate::i18n::t("Last year"),
-            Period::Last12 => crate::i18n::t("Last 12 months"),
-            Period::Custom => crate::i18n::t("Custom dates"),
+            Self::Preset(p) => forms::preset_label(p),
+            Self::Custom => crate::i18n::t("Custom dates"),
         }
     }
 
-    fn range(self, today: NaiveDate, from: NaiveDate, to: NaiveDate) -> (Option<NaiveDate>, Option<NaiveDate>) {
-        let month = today.with_day(1).expect("day 1");
-        let year = |y: i32| (NaiveDate::from_ymd_opt(y, 1, 1), NaiveDate::from_ymd_opt(y, 12, 31));
+    fn period(self, as_of: NaiveDate, book: &Book, from: NaiveDate, to: NaiveDate) -> Period {
         match self {
-            Period::All => (None, None),
-            Period::ThisMonth => (Some(month), month.checked_add_months(Months::new(1)).and_then(|d| d.pred_opt())),
-            Period::LastMonth => (month.checked_sub_months(Months::new(1)), month.pred_opt()),
-            Period::ThisYear => year(today.year()),
-            Period::LastYear => year(today.year() - 1),
-            Period::Last12 => (today.checked_sub_months(Months::new(12)).and_then(|d| d.succ_opt()), Some(today)),
-            Period::Custom => (Some(from.min(to)), Some(from.max(to))),
+            Self::Preset(p) => p.period(as_of, book),
+            Self::Custom => Period { start: from.min(to), end: from.max(to) },
         }
     }
 }
@@ -103,7 +95,7 @@ pub struct SearchState {
     account: Option<AccountId>,
     category: Option<CategoryId>,
     payee: Option<PayeeId>,
-    period: Period,
+    period: Dates,
     from: NaiveDate,
     to: NaiveDate,
     min: String,
@@ -127,7 +119,7 @@ impl Default for SearchState {
             account: None,
             category: None,
             payee: None,
-            period: Period::All,
+            period: Dates::Preset(PeriodPreset::AllDates),
             from: today.with_day(1).unwrap_or(today),
             to: today,
             min: String::new(),
@@ -146,15 +138,15 @@ impl Default for SearchState {
 }
 
 impl SearchState {
-    fn query(&self, today: NaiveDate) -> Query {
-        let (from, to) = self.period.range(today, self.from, self.to);
+    fn query(&self, as_of: NaiveDate, book: &Book) -> Query {
+        let period = self.period.period(as_of, book, self.from, self.to);
         Query {
             text: self.text.trim().to_string(),
             account: self.account,
             category: self.category,
             payee: self.payee,
-            from,
-            to,
+            from: Some(period.start),
+            to: Some(period.end),
             min: Amount::parse(&self.min),
             max: Amount::parse(&self.max),
             kind: self.kind,
@@ -174,7 +166,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut SearchState) -> Option<Action> 
     filters(ui, doc, st);
     ui.add_space(12.0);
 
-    let query = st.query(doc.as_of);
+    let query = st.query(doc.as_of, &doc.book);
     if st.cache.as_ref().is_none_or(|(q, rev, _)| *q != query || *rev != doc.revision) {
         let found = find(&doc.book, &query);
         let set: HashSet<TxnId> = found.iter().copied().collect();
@@ -257,11 +249,11 @@ fn filters(ui: &mut Ui, doc: &Doc, st: &mut SearchState) {
                 }
             });
             forms::combo(ui, "search_period", crate::i18n::t("Dates"), st.period.label(), 150.0, |ui| {
-                for p in Period::ALL {
+                for p in Dates::ALL {
                     ui.selectable_value(&mut st.period, p, p.label());
                 }
             });
-            if st.period == Period::Custom {
+            if st.period == Dates::Custom {
                 ui.label(weak(ui, crate::i18n::t("from")));
                 forms::date_edit(ui, "search_from", crate::i18n::t("First date"), &mut st.from, fmt);
                 ui.label(weak(ui, crate::i18n::t("to")));
@@ -413,6 +405,14 @@ fn replace_bar(ui: &mut Ui, doc: &mut Doc, st: &mut SearchState, results: &[TxnI
             if done.skipped > 0 {
                 msg.push(' ');
                 msg.push_str(&crate::trf!("{} left as they were (transfers, splits without that category, investment entries).", done.skipped));
+            }
+            if done.reconciled > 0 {
+                msg.push(' ');
+                msg.push_str(&if done.reconciled == 1 {
+                    crate::i18n::t("1 reconciled transaction left unchanged.").to_string()
+                } else {
+                    crate::trf!("{} reconciled transactions left unchanged.", done.reconciled)
+                });
             }
             Some(Action::Toast(msg))
         }

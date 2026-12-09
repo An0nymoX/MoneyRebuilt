@@ -1,21 +1,11 @@
-//! Writing edits back into a Money file (Money 2005's sample; skipped if absent).
+//! Writing edits back into a Money file (needs Money 2005's sample.mny:
+//! run with `--include-ignored`).
 
-use mny_model::mnysave::save_to_money;
-use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, LineInput, NaiveDate, ScheduleEnd, ScheduleInput, Target, TxnInput};
+mod common;
 
-const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
-
-fn sample() -> Option<mny_jet::Database> {
-    if !std::path::Path::new(SAMPLE).exists() {
-        eprintln!("sample.mny not found; skipping");
-        return None;
-    }
-    Some(mny_jet::Database::open(SAMPLE, None).unwrap())
-}
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
+use common::{cat, d, eur, sample_db};
+use mny_model::mnysave::{MnySaveError, save_to_money};
+use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, LineInput, ScheduleEnd, ScheduleInput, Target, TxnInput};
 
 /// Money's handle counters, as (object type, next id).
 fn counters(db: &mny_jet::Database) -> Vec<(i32, i32)> {
@@ -27,8 +17,9 @@ fn counters(db: &mny_jet::Database) -> Vec<(i32, i32)> {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn saving_without_changes_keeps_every_table() {
-    let Some(db) = sample() else { return };
+    let db = sample_db();
     let book = Book::from_database(&db).unwrap();
     let back = save_to_money(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
@@ -46,8 +37,9 @@ fn saving_without_changes_keeps_every_table() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn edits_are_written_and_read_back() {
-    let Some(db) = sample() else { return };
+    let db = sample_db();
     let mut book = Book::from_database(&db).unwrap();
     let before = counters(&db);
     let chk = 2; // Compte courant
@@ -159,4 +151,92 @@ fn edits_are_written_and_read_back() {
     let back2 = mny_jet::Database::from_bytes(back2.bytes().to_vec(), None).unwrap();
     assert!(back2.verify().unwrap().is_empty());
     assert_eq!(Book::from_database(&back2).unwrap().transactions.len(), again.transactions.len());
+}
+
+#[test]
+#[ignore = "needs Money 2005 sample.mny"]
+fn every_edited_field_is_saved_and_read_back() {
+    let db = sample_db();
+    let mut book = Book::from_database(&db).unwrap();
+    let chk = 2; // Compte courant
+
+    // Account details.
+    let mut a = AccountInput::from_account(book.account(chk).unwrap());
+    a.favorite = !a.favorite;
+    a.credit_limit = Some(eur(1_500));
+    a.number = "FR76 1234".into();
+    a.comment = "compte principal".into();
+    book.update_account(chk, &a).unwrap();
+
+    // A check number.
+    let mut p = TxnInput::new(chk, d(2004, 9, 3), eur(-12));
+    p.number = "6401".into();
+    let numbered = book.add_transaction(&p).unwrap();
+
+    // Loan terms.
+    let car = book.accounts.iter().find(|a| a.name == "Crédit Auto").unwrap().id;
+    let mut terms = book.account(car).unwrap().loan.clone().unwrap();
+    terms.rate = 3.25;
+    let start = book.loan_status(car, d(2004, 8, 15)).unwrap().plan[0].date;
+    let principal = -book.account(car).unwrap().opening_balance;
+    book.update_loan(car, principal, start, &terms).unwrap();
+
+    // Auto-enter days and the status of a scheduled transaction.
+    let mut rent = TxnInput::new(chk, d(2004, 10, 1), eur(-500));
+    rent.payee = "Agence".into();
+    let series = book
+        .add_scheduled(&ScheduleInput {
+            txn: rent,
+            frequency: Frequency::MONTHLY,
+            start: d(2004, 10, 1),
+            end: ScheduleEnd::Never,
+            auto_enter: Some(4),
+        })
+        .unwrap();
+    let other_status = 1; // every series in the sample, and every new one, is 3
+    book.scheduled.iter_mut().find(|s| s.id == series).unwrap().status = other_status;
+
+    // Tax-related (no edit for it yet).
+    let food = cat(&book, "Alimentation");
+    book.categories.iter_mut().find(|c| c.id == food).unwrap().tax_related = true;
+
+    // A budget's per-month amounts and dates (no edit for them yet).
+    let budget = book.default_budget().unwrap().id;
+    book.set_budget_item(budget, food, eur(300), Frequency::MONTHLY).unwrap();
+    let b = book.budgets.iter_mut().find(|b| b.id == budget).unwrap();
+    b.start = Some(d(2004, 1, 1));
+    b.end = Some(d(2004, 12, 31));
+    let item = b.items.iter_mut().find(|i| i.category == Some(food)).unwrap();
+    item.monthly[11] = Some(eur(-450));
+
+    // The save checks the whole book; the reopened book has every edit.
+    let back = save_to_money(&db, &book).unwrap();
+    let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
+    let reread = Book::from_database(&back).unwrap();
+    assert_eq!(reread.account(chk), book.account(chk));
+    assert_eq!(reread.account(chk).unwrap().comment, "compte principal");
+    assert_eq!(reread.account(car).unwrap().loan.as_ref().unwrap().rate, 3.25);
+    assert_eq!(reread.txn(numbered).unwrap().number, "6401");
+    let saved = |b: &Book| b.scheduled.iter().find(|s| s.id == series).cloned().unwrap();
+    assert_eq!(saved(&reread), saved(&book));
+    assert_eq!((saved(&reread).auto_enter, saved(&reread).status), (Some(4), other_status));
+    assert!(reread.categories.iter().find(|c| c.id == food).unwrap().tax_related);
+    let budget_of = |b: &Book| b.budgets.iter().find(|x| x.id == budget).cloned().unwrap();
+    assert_eq!(budget_of(&reread).start, Some(d(2004, 1, 1)));
+    assert_eq!(budget_of(&reread).end, Some(d(2004, 12, 31)));
+    let month = |b: &Book| budget_of(b).items.iter().find(|i| i.category == Some(food)).unwrap().monthly[11];
+    assert_eq!(month(&reread), Some(eur(-450)));
+}
+
+#[test]
+#[ignore = "needs Money 2005 sample.mny"]
+fn a_field_the_save_loses_is_refused_by_name() {
+    let db = sample_db();
+    let mut book = Book::from_database(&db).unwrap();
+    // The saver never writes currencies: a changed name cannot survive.
+    book.currencies[0].name = "Monnaie inventée".into();
+    let Err(MnySaveError::Mismatch(msg)) = save_to_money(&db, &book) else { panic!("the save must be refused") };
+    assert!(msg.contains("currenc"), "names the entity: {msg}");
+    assert!(msg.contains("name"), "names the field: {msg}");
+    assert!(msg.contains("Monnaie inventée"), "shows the value: {msg}");
 }

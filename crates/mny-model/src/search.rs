@@ -132,6 +132,9 @@ pub struct Bulk {
     /// Entries the change does not apply to (investment entries, transfers
     /// for a category, splits without a matching line).
     pub skipped: usize,
+    /// Entries left unchanged because they are Reconciled (or belong to a
+    /// Transfer or split with a Reconciled Leg).
+    pub reconciled: usize,
 }
 
 impl Book {
@@ -214,24 +217,33 @@ impl Book {
         Ok(r)
     }
 
-    /// Marks each entry (each leg on its own, as in the registers).
+    /// Marks each entry (each leg on its own, as in the registers),
+    /// leaving Reconciled ones as they are.
     pub fn bulk_set_status(&mut self, ids: &[TxnId], status: Status) -> EditResult<Bulk> {
         let mut r = Bulk::default();
         for &id in ids {
             let t = self.txn_mut(id).ok_or(EditError::UnknownTransaction)?;
-            if t.status != status {
-                t.status = status;
-                r.changed += 1;
+            if t.status == status {
+                continue;
             }
+            if t.status == Status::Reconciled {
+                r.reconciled += 1;
+                continue;
+            }
+            t.status = status;
+            r.changed += 1;
         }
         Ok(r)
     }
 
-    /// Deletes the transactions with all their legs.
+    /// Deletes the transactions with all their legs, except those with a
+    /// Reconciled Leg.
     pub fn bulk_delete(&mut self, ids: &[TxnId]) -> EditResult<Bulk> {
         let mut r = Bulk::default();
         for root in self.roots(ids) {
-            if self.txn(root).is_some() {
+            if !self.reconciled_legs(root).is_empty() {
+                r.reconciled += 1;
+            } else if self.txn(root).is_some() {
                 self.delete_transaction(root)?;
                 r.changed += 1;
             }

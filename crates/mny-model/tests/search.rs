@@ -1,15 +1,10 @@
 //! Finding transactions across accounts and changing many at once.
 
+mod common;
+
+use common::{cents, d};
 use mny_model::search::{Bulk, Kind, Query, find};
 use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, LineInput, NaiveDate, Status, Target, TxnId, TxnInput};
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-
-fn cents(c: i64) -> Amount {
-    Amount(c * Amount::SCALE / 100)
-}
 
 struct Fx {
     b: Book,
@@ -115,7 +110,7 @@ fn replaces_categories_payees_statuses_and_deletes() {
     // Groceries → supermarket: the plain entry and the split's line only.
     let found = find(&fx.b, &Query { category: Some(fx.grocery), ..q() });
     let r = fx.b.bulk_set_category(&found, Some(fx.grocery), market).unwrap();
-    assert_eq!(r, Bulk { changed: 2, skipped: 0 });
+    assert_eq!(r, Bulk { changed: 2, skipped: 0, reconciled: 0 });
     assert_eq!(fx.b.txn(fx.t[0]).unwrap().category, Some(market));
     let split = fx.b.txn(fx.t[2]).unwrap();
     assert_eq!(split.splits.iter().map(|s| s.category).collect::<Vec<_>>(), vec![Some(market), Some(fx.home)]);
@@ -125,18 +120,18 @@ fn replaces_categories_payees_statuses_and_deletes() {
     // splits are skipped.
     let all_chk = find(&fx.b, &Query { account: Some(fx.chk), ..q() });
     let r = fx.b.bulk_set_category(&all_chk, None, fx.home).unwrap();
-    assert_eq!(r, Bulk { changed: 3, skipped: 2 });
+    assert_eq!(r, Bulk { changed: 3, skipped: 2, reconciled: 0 });
 
     // One payee for both Carrefour entries.
     let carrefour = find(&fx.b, &Query { text: "carrefour".into(), ..q() });
-    assert_eq!(fx.b.bulk_set_payee(&carrefour, "Carrefour").unwrap(), Bulk { changed: 1, skipped: 0 });
+    assert_eq!(fx.b.bulk_set_payee(&carrefour, "Carrefour").unwrap(), Bulk { changed: 1, skipped: 0, reconciled: 0 });
     let p = fx.b.payees.iter().find(|p| p.name == "Carrefour").unwrap().id;
     assert_eq!(find(&fx.b, &Query { payee: Some(p), ..q() }).len(), 2);
 
     // Statuses, leg by leg.
-    let r = fx.b.bulk_set_status(&find(&fx.b, &Query { account: Some(fx.chk), ..q() }), Status::Reconciled).unwrap();
-    assert_eq!(r.changed, 5);
-    assert_eq!(find(&fx.b, &Query { status: Some(Status::Reconciled), ..q() }).len(), 5);
+    let r = fx.b.bulk_set_status(&find(&fx.b, &Query { account: Some(fx.chk), ..q() }), Status::Cleared).unwrap();
+    assert_eq!(r.changed, 4);
+    assert_eq!(find(&fx.b, &Query { status: Some(Status::Cleared), ..q() }).len(), 5);
 
     // Money only moved between categories so far.
     assert_eq!(total(&fx.b), before);
