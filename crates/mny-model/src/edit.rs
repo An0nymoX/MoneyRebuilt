@@ -10,7 +10,7 @@
 //! Callers that need atomicity (undo, error recovery) snapshot the book
 //! before calling: on error, an operation may have made partial changes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use chrono::NaiveDate;
 
@@ -598,46 +598,6 @@ impl Book {
         let i = *self.cat_idx.get(&id).ok_or(EditError::UnknownCategory)?;
         self.categories[i].hidden = hidden;
         Ok(())
-    }
-
-    /// Categories of `kind` (or all) in depth-first order, alphabetical among
-    /// siblings, with their depth (0 = top-level category). The income and
-    /// expense roots themselves are omitted.
-    pub fn category_tree(&self, kind: Option<CategoryKind>) -> Vec<(&Category, usize)> {
-        let mut children: HashMap<Option<CategoryId>, Vec<&Category>> = HashMap::new();
-        for c in self.categories.iter().filter(|c| c.level > 0 && kind.is_none_or(|k| c.kind == k)) {
-            let parent = c.parent.filter(|p| self.category(*p).is_some_and(|pc| pc.level > 0));
-            children.entry(parent).or_default().push(c);
-        }
-        for v in children.values_mut() {
-            v.sort_by_key(|c| (c.kind != CategoryKind::Expense, c.name.to_lowercase()));
-        }
-        let mut out = Vec::with_capacity(self.categories.len());
-        let mut stack: Vec<(&Category, usize)> = children.get(&None).map(|v| v.iter().rev().map(|c| (*c, 0)).collect()).unwrap_or_default();
-        while let Some((c, depth)) = stack.pop() {
-            out.push((c, depth));
-            if let Some(kids) = children.get(&Some(c.id)) {
-                stack.extend(kids.iter().rev().map(|k| (*k, depth + 1)));
-            }
-        }
-        out
-    }
-
-    /// The level-0 root of income or expense categories.
-    pub fn category_root(&self, kind: CategoryKind) -> Option<CategoryId> {
-        self.categories.iter().find(|c| c.level == 0 && c.kind == kind).map(|c| c.id)
-    }
-
-    /// `id` and all its descendants.
-    pub fn category_subtree(&self, id: CategoryId) -> Vec<CategoryId> {
-        let mut out = vec![id];
-        let mut i = 0;
-        while i < out.len() {
-            let cur = out[i];
-            out.extend(self.categories.iter().filter(|c| c.parent == Some(cur)).map(|c| c.id));
-            i += 1;
-        }
-        out
     }
 
     pub fn move_category(&mut self, id: CategoryId, new_parent: CategoryId) -> EditResult<()> {

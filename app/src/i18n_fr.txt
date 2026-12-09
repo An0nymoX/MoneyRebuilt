@@ -427,6 +427,7 @@ All dates => Toutes les dates
 Last 12 months => 12 derniers mois
 This year => Cette année
 Last year => L'an dernier
+Year to date => Depuis le début de l'année
 Unknown account. => Compte inconnu.
 Search transactions => Rechercher des opérations
 🔍  Search payee, category, memo, amount… => 🔍  Bénéficiaire, catégorie, mémo, montant…
