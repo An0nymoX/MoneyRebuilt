@@ -649,6 +649,41 @@ impl Book {
         self.next_txn_id = self.next_txn_id.max(max + 1);
     }
 
+    pub fn accounts(&self) -> &[Account] {
+        &self.accounts
+    }
+    pub fn categories(&self) -> &[Category] {
+        &self.categories
+    }
+    pub fn payees(&self) -> &[Payee] {
+        &self.payees
+    }
+    pub fn currencies(&self) -> &[Currency] {
+        &self.currencies
+    }
+    /// Posted, top-level transactions sorted by (date, id).
+    pub fn transactions(&self) -> &[Transaction] {
+        &self.transactions
+    }
+    /// The **Scheduled transactions**.
+    pub fn scheduled(&self) -> &[Scheduled] {
+        &self.scheduled
+    }
+    pub fn budgets(&self) -> &[Budget] {
+        &self.budgets
+    }
+    pub fn securities(&self) -> &[Security] {
+        &self.securities
+    }
+    /// Price history per security, each sorted by date.
+    pub fn prices(&self) -> &HashMap<SecurityId, Vec<(NaiveDate, f64)>> {
+        &self.prices
+    }
+    /// Exchange rates: (from, to) -> (date, rate) meaning 1 `from` = rate `to`.
+    pub fn rates(&self) -> &HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)> {
+        &self.rates
+    }
+
     pub fn txn(&self, id: TxnId) -> Option<&Transaction> {
         self.txn_idx.get(&id).map(|&i| &self.transactions[i])
     }
@@ -762,6 +797,21 @@ impl Book {
 
     pub fn security(&self, id: SecurityId) -> Option<&Security> {
         self.securities.iter().find(|s| s.id == id)
+    }
+
+    /// The **Scheduled transaction** with this id.
+    pub fn scheduled_by_id(&self, id: i32) -> Option<&Scheduled> {
+        self.scheduled.iter().find(|s| s.id == id)
+    }
+
+    /// The budget with this id.
+    pub fn budget_by_id(&self, id: i32) -> Option<&Budget> {
+        self.budgets.iter().find(|b| b.id == id)
+    }
+
+    /// Price history of a security, sorted by date; empty when it has none.
+    pub fn prices_of(&self, sec: SecurityId) -> &[(NaiveDate, f64)] {
+        self.prices.get(&sec).map_or(&[], Vec::as_slice)
     }
 
     /// Converts using the most recent stored rate (direct or inverse).
