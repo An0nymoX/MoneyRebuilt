@@ -51,13 +51,13 @@ fn transfer_legs_stay_in_sync() {
     assert_eq!((b.balance(chk), b.balance(sav)), (eur(800), eur(700)));
 
     // Edit the amount from the savings side: both legs follow, ids kept.
-    b.set_status(leg, Status::Reconciled).unwrap();
+    b.set_status(leg, Status::Cleared).unwrap();
     let mut from_savings = b.input_for(leg).unwrap();
     assert_eq!(from_savings.account, sav);
     from_savings.amount = eur(250);
     b.update_transaction(leg, &from_savings).unwrap();
     assert_eq!((b.balance(chk), b.balance(sav)), (eur(750), eur(750)));
-    assert_eq!(b.txn(leg).unwrap().status, Status::Reconciled, "status of the edited leg is kept");
+    assert_eq!(b.txn(leg).unwrap().status, Status::Cleared, "status of the edited leg is kept");
     assert!(b.txn(id).is_some(), "the other leg keeps its id");
 
     // Deleting from either side removes both legs.
