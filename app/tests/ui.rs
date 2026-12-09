@@ -642,6 +642,56 @@ fn reconcile_against_a_statement() {
     assert_eq!(status("Pharmacie"), mny_model::Status::Uncleared);
 }
 
+/// Two accounts, with an 80 € EDF bill in checking already Reconciled.
+fn reconciled_bill() -> Book {
+    let mut b = two_accounts();
+    let mut t = TxnInput::new(b.accounts[0].id, chrono::Local::now().date_naive() - chrono::Duration::days(3), Amount::from_units(-80));
+    t.payee = "EDF".into();
+    t.status = mny_model::Status::Reconciled;
+    b.add_transaction(&t).unwrap();
+    b
+}
+
+#[test]
+fn unreconcile_from_the_register_context_menu() {
+    let dir = temp_dir("unreconcile");
+    let path = save(&reconciled_bill(), &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Compte courant");
+    h.get_all_by_label("EDF").next().unwrap().click_secondary();
+    h.run();
+    click(&mut h, "Unreconcile…");
+    assert!(h.query_by_label("Unreconcile this transaction?").is_some(), "asks for confirmation");
+    shot(&mut h, "unreconcile_confirm");
+    click(&mut h, "Unreconcile");
+    let status = |h: &Harness<'_, MoneyApp>| book(h).transactions[0].status;
+    assert_eq!(status(&h), mny_model::Status::Cleared);
+    // Undoable like any other edit.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(status(&h), mny_model::Status::Reconciled);
+}
+
+#[test]
+fn a_refused_edit_offers_unreconcile_and_edit() {
+    let dir = temp_dir("unreconcile_edit");
+    let path = save(&reconciled_bill(), &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Compte courant");
+    h.get_all_by_label("EDF").next().unwrap().click();
+    h.run();
+    assert_eq!(field(&h, "Amount").as_deref(), Some("80,00"));
+    fill(&mut h, "Amount", "85");
+    click(&mut h, "Save changes");
+    assert!(h.query_by_label("Unreconcile and edit?").is_some(), "the refusal is explained");
+    assert_eq!(book(&h).transactions[0].amount, Amount::from_units(-80), "nothing changed yet");
+    shot(&mut h, "unreconcile_and_edit");
+    click(&mut h, "Unreconcile and save");
+    let t = &book(&h).transactions[0];
+    assert_eq!(t.amount, Amount::from_units(-85));
+    assert_eq!(t.status, mny_model::Status::Cleared);
+}
+
 #[test]
 fn buy_and_sell_in_an_investment_account() {
     let dir = temp_dir("invest");

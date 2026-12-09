@@ -414,6 +414,14 @@ fn replace_bar(ui: &mut Ui, doc: &mut Doc, st: &mut SearchState, results: &[TxnI
                 msg.push(' ');
                 msg.push_str(&crate::trf!("{} left as they were (transfers, splits without that category, investment entries).", done.skipped));
             }
+            if done.reconciled > 0 {
+                msg.push(' ');
+                msg.push_str(&if done.reconciled == 1 {
+                    crate::i18n::t("1 reconciled transaction left unchanged.").to_string()
+                } else {
+                    crate::trf!("{} reconciled transactions left unchanged.", done.reconciled)
+                });
+            }
             Some(Action::Toast(msg))
         }
     }

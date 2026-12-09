@@ -67,8 +67,9 @@ fn native_round_trip_and_edit_after_import() {
     };
     assert_eq!(b.balance(input.account), before.0 + Amount::from_units(-1));
     assert_eq!(b.balance(other), before.1 + Amount::from_units(1));
-    // Mortgage payments (split with a transfer line) delete as one unit.
-    let pay = b.transactions.iter().find(|t| t.splits.iter().any(|s| s.transfer == Some(MORTGAGE))).unwrap().id;
+    // Mortgage payments (split with a transfer line) delete as one unit
+    // (a Reconciled one is final, so take one that is not).
+    let pay = b.transactions.iter().find(|t| t.splits.iter().any(|s| s.transfer == Some(MORTGAGE)) && b.reconciled_legs(t.id).is_empty()).unwrap().id;
     let n = b.transactions.len();
     b.delete_transaction(pay).unwrap();
     assert_eq!(b.transactions.len(), n - 2);
