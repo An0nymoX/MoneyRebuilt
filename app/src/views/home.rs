@@ -28,7 +28,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
         if a.is_watch_list() {
             continue;
         }
-        match book.account_value_default(a.id) {
+        match book.account_value_default(a.id, doc.as_of) {
             Some(v) => *by_group.entry(a.kind.group()).or_default() += v,
             None => unconverted += 1,
         }
@@ -146,7 +146,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
                                     *action = Some(Action::Nav(Nav::Register(a.id)));
                                 }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(money_rich(p, fmt, book.account_value(a.id), doc.sym(a.id)));
+                                    ui.label(money_rich(p, fmt, book.account_value(a.id, doc.as_of), doc.sym(a.id)));
                                 });
                             });
                         }

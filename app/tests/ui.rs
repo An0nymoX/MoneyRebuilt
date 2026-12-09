@@ -9,7 +9,8 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, Target, TxnInput};
+use mny_model::performance::open_positions;
+use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, NaiveDate, Target, TxnInput};
 use moneyrebuilt::app::MoneyApp;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -664,11 +665,11 @@ fn buy_and_sell_in_an_investment_account() {
     click(&mut h, "Enter");
     {
         let b = book(&h);
-        let held = b.holdings(pea);
+        let held = open_positions(b, pea, NaiveDate::MAX);
         assert_eq!(held.len(), 1);
         assert!((held[0].quantity - 2.0).abs() < 1e-9);
         assert_eq!(b.balance(cash), Amount::from_units(500 - 302)); // 2 × 150,50 + 1
-        assert_eq!(b.account_value(pea), Amount::from_units(301) + Amount::from_units(198));
+        assert_eq!(b.account_value(pea, NaiveDate::MAX), Amount::from_units(301) + Amount::from_units(198));
     }
     // Sell one share at 160.
     click(&mut h, "+ Investment entry…");
@@ -680,7 +681,7 @@ fn buy_and_sell_in_an_investment_account() {
     fill(&mut h, "Price per share", "160");
     click(&mut h, "Enter");
     let b = book(&h);
-    assert!((b.holdings(pea)[0].quantity - 1.0).abs() < 1e-9);
+    assert!((open_positions(b, pea, NaiveDate::MAX)[0].quantity - 1.0).abs() < 1e-9);
     assert_eq!(b.balance(cash), Amount::from_units(198 + 160));
 }
 

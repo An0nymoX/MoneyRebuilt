@@ -2,9 +2,15 @@
 
 use std::collections::HashMap;
 
-use mny_model::{Amount, Book};
+use mny_model::performance::{open_positions, valuation_day};
+use mny_model::{Amount, Book, NaiveDate};
 
 const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
+
+/// The day the sample is valued on: its last entry or latest quote.
+fn as_of(book: &Book) -> NaiveDate {
+    valuation_day(book, book.date_range().unwrap().1)
+}
 
 fn sample() -> Option<Book> {
     if !std::path::Path::new(SAMPLE).exists() {
@@ -63,12 +69,12 @@ fn transfers_balance_out() {
 fn investment_holdings() {
     let Some(book) = sample() else { return };
     // "Actions USA" (account 10): one buy of 100 shares of security 10 at 73.00.
-    let h = book.holdings(10);
+    let h = open_positions(&book, 10, as_of(&book));
     assert_eq!(h.len(), 1);
     assert_eq!(h[0].security, 10);
     assert!((h[0].quantity - 100.0).abs() < 1e-9);
     // "Actions Europe" (account 8): security 5 bought 100 + 120, sold 100.
-    let h8 = book.holdings(8);
+    let h8 = open_positions(&book, 8, as_of(&book));
     let s5 = h8.iter().find(|h| h.security == 5).expect("holds security 5");
     assert!((s5.quantity - 120.0).abs() < 1e-9);
 }
@@ -103,14 +109,14 @@ fn investment_accounts_include_their_cash() {
     // "Actions Europe" (8) owns "Actions Europe (Liquidités)" (9).
     assert_eq!(book.investment_cash(8), Some(9));
     assert_eq!(book.cash_owner(9), Some(8));
-    assert_eq!(book.account_value(8), Amount(207_860_200)); // 19 220,90 securities + 1 565,12 cash
+    assert_eq!(book.account_value(8, as_of(&book)), Amount(207_860_200)); // 19 220,90 securities + 1 565,12 cash
     let top: Vec<i32> = book.top_level_accounts().iter().map(|a| a.id).collect();
     for cash in [9, 11, 13] {
         assert!(!top.contains(&cash), "cash component {cash} is folded into its investment account");
     }
     // The watch list holds no money.
     assert!(book.account(1).unwrap().is_watch_list());
-    assert_eq!(book.account_value(1), Amount::ZERO);
+    assert_eq!(book.account_value(1, as_of(&book)), Amount::ZERO);
 }
 
 #[test]
@@ -148,7 +154,7 @@ fn converts_to_native_and_back() {
     let back = mny_model::store::from_bytes(&bytes, None).unwrap();
     assert_eq!(back.transactions.len(), book.transactions.len());
     for a in &book.accounts {
-        assert_eq!(back.account_value(a.id), book.account_value(a.id), "{}", a.name);
+        assert_eq!(back.account_value(a.id, as_of(&book)), book.account_value(a.id, as_of(&book)), "{}", a.name);
     }
     assert_eq!(back.scheduled.len(), book.scheduled.len());
     assert_eq!(back.default_budget().map(|b| b.id), book.default_budget().map(|b| b.id));

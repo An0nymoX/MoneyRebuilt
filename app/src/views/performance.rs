@@ -32,11 +32,6 @@ struct Cached {
     years: BTreeMap<i32, (Amount, Amount)>,
 }
 
-/// An amount for `units` of a price.
-fn priced(units: f64, price: f64) -> Amount {
-    Amount((units * price * Amount::SCALE as f64).round() as i64)
-}
-
 fn pct(fmt: &crate::fmt::Fmt, v: Option<f64>) -> String {
     v.filter(|v| v.is_finite()).map_or_else(|| "—".to_string(), |v| fmt.percent(v * 100.0, 1))
 }
@@ -239,7 +234,7 @@ fn positions_table(ui: &mut Ui, doc: &Doc, rows: &[&Position], selected: Option<
                 row.col(|ui| cell(ui, weak(ui, book.account(x.account).map_or("?", |a| a.name.as_str())), false));
                 row.col(|ui| cell(ui, RichText::new(crate::views::register::trim_qty(x.quantity)), true));
                 row.col(|ui| cell(ui, RichText::new(fmt.money(x.cost(), sym)), true));
-                row.col(|ui| cell(ui, x.value().map_or_else(|| weak(ui, "—"), |v| RichText::new(fmt.money(v, sym))), true));
+                row.col(|ui| cell(ui, x.market_value().map_or_else(|| weak(ui, "—"), |v| RichText::new(fmt.money(v, sym))), true));
                 let un = x.unrealized();
                 row.col(|ui| cell(ui, un.map_or_else(|| weak(ui, "—"), |g| RichText::new(fmt.money(g, sym)).color(signed_color(p, g))), true));
                 row.col(|ui| cell(ui, weak(ui, pct(fmt, un.and_then(|g| ratio(g, x.cost())))), true));
@@ -283,7 +278,7 @@ fn details(ui: &mut Ui, doc: &Doc, x: &Position) -> Option<Action> {
             });
         });
         if let Some((d, pr)) = x.price {
-            ui.label(weak(ui, crate::trf!("Price {} on {}", fmt.money(priced(1.0, pr), sym), fmt.date(d))).size(12.0));
+            ui.label(weak(ui, crate::trf!("Price {} on {}", fmt.money(Amount::of_shares(1.0, pr), sym), fmt.date(d))).size(12.0));
         }
         ui.add_space(6.0);
         if !x.lots.is_empty() {
@@ -308,7 +303,7 @@ fn details(ui: &mut Ui, doc: &Doc, x: &Position) -> Option<Action> {
                     ui.label(weak(ui, fmt.money(per, sym)));
                     match price {
                         Some(pr) => {
-                            let v = priced(l.quantity, pr);
+                            let v = Amount::of_shares(l.quantity, pr);
                             ui.label(fmt.money(v, sym));
                             ui.label(RichText::new(fmt.money(v - l.cost, sym)).color(signed_color(p, v - l.cost)));
                         }

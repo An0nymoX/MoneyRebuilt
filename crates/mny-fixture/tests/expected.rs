@@ -4,8 +4,14 @@
 use std::sync::OnceLock;
 
 use mny_fixture::{self as fx, CARD, CASH, CHECKING, Expected, MORTGAGE, PEA, PEA_CASH, USD_CASH, USD_INV, WATCH, cat};
+use mny_model::performance::{open_positions, valuation_day};
 use mny_model::report::{AccountFilter, Period, budget_report, monthly_cash_flow};
 use mny_model::{Amount, Book, NaiveDate};
+
+/// The day the fixture is valued on: its last entry or latest quote.
+fn as_of(book: &Book) -> NaiveDate {
+    valuation_day(book, book.date_range().unwrap().1)
+}
 
 const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
 
@@ -89,27 +95,27 @@ fn closed_and_watch_accounts() {
     assert!(old.closed);
     assert_eq!(book.balance(old.id), Amount::ZERO);
     assert!(book.account(WATCH).unwrap().is_watch_list());
-    assert_eq!(book.account_value(WATCH), Amount::ZERO);
+    assert_eq!(book.account_value(WATCH, as_of(book)), Amount::ZERO);
 }
 
 #[test]
 fn investments_hold_the_right_shares_and_include_cash() {
     let Some((book, exp)) = fixture() else { return };
     for acct in [PEA, USD_INV] {
-        let held = book.holdings(acct);
+        let held = open_positions(book, acct, as_of(book));
         let expected: Vec<_> = exp.holdings.iter().filter(|((a, _), q)| *a == acct && **q > 0.0).collect();
         assert_eq!(held.len(), expected.len(), "positions in account {acct}");
         let mut securities = 0.0;
         for ((_, sec), qty) in expected {
             let h = held.iter().find(|h| h.security == *sec).expect("position present");
             assert!((h.quantity - qty).abs() < 1e-9, "quantity of security {sec}");
-            assert_eq!(h.last_price.map(|p| p.1), Some(exp.last_price[sec]), "last price of {sec}");
+            assert_eq!(h.price.map(|p| p.1), Some(exp.last_price[sec]), "last price of {sec}");
             securities += qty * exp.last_price[sec];
         }
         let cash = if acct == PEA { PEA_CASH } else { USD_CASH };
         assert_eq!(book.investment_cash(acct), Some(cash));
         let want = Amount((securities * 10_000.0).round() as i64) + Amount(exp.balances[&cash]);
-        assert_eq!(book.account_value(acct), want, "value of investment account {acct}");
+        assert_eq!(book.account_value(acct, as_of(book)), want, "value of investment account {acct}");
     }
     let top: Vec<i32> = book.top_level_accounts().iter().map(|a| a.id).collect();
     assert!(!top.contains(&PEA_CASH) && !top.contains(&USD_CASH));
@@ -118,11 +124,15 @@ fn investments_hold_the_right_shares_and_include_cash() {
 #[test]
 fn net_worth_converts_dollars() {
     let Some((book, exp)) = fixture() else { return };
-    let nw: Amount =
-        book.top_level_accounts().iter().filter(|a| !a.is_watch_list()).map(|a| book.account_value_default(a.id).expect("convertible")).sum();
-    let usd_value = book.account_value(USD_INV);
+    let nw: Amount = book
+        .top_level_accounts()
+        .iter()
+        .filter(|a| !a.is_watch_list())
+        .map(|a| book.account_value_default(a.id, as_of(book)).expect("convertible"))
+        .sum();
+    let usd_value = book.account_value(USD_INV, as_of(book));
     let want: i64 = exp.balances.iter().filter(|(id, _)| !matches!(**id, PEA | PEA_CASH | USD_INV | USD_CASH | WATCH)).map(|(_, b)| *b).sum::<i64>()
-        + book.account_value(PEA).0
+        + book.account_value(PEA, as_of(book)).0
         + (usd_value.0 as f64 / fx::EUR_USD).round() as i64;
     assert!((nw.0 - want).abs() <= 1, "net worth {nw} vs {}", Amount(want));
 }
