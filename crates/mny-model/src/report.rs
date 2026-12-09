@@ -337,19 +337,14 @@ impl BudgetReport {
 /// Budget line covering category `c`: the closest budgeted category at or
 /// above it; failing that, the closest non-root ancestor that has budgeted
 /// subcategories (Money's implicit "[toutes autres]" line).
-fn budget_anchor(book: &Book, budgeted: &HashSet<CategoryId>, groups: &HashSet<CategoryId>, mut c: CategoryId) -> Option<CategoryId> {
+fn budget_anchor(book: &Book, budgeted: &HashSet<CategoryId>, groups: &HashSet<CategoryId>, c: CategoryId) -> Option<CategoryId> {
     let mut fallback = None;
-    for _ in 0..16 {
+    for c in std::iter::once(c).chain(book.category_ancestors(c)) {
         if budgeted.contains(&c) {
             return Some(c);
         }
-        let cat = book.category(c)?;
-        if fallback.is_none() && cat.level >= 1 && groups.contains(&c) {
+        if fallback.is_none() && book.category(c).is_some_and(|cat| cat.level >= 1) && groups.contains(&c) {
             fallback = Some(c);
-        }
-        match cat.parent {
-            Some(p) => c = p,
-            None => break,
         }
     }
     fallback
@@ -357,18 +352,7 @@ fn budget_anchor(book: &Book, budgeted: &HashSet<CategoryId>, groups: &HashSet<C
 
 /// Ancestors (excluding roots) of budgeted categories.
 fn budget_groups(book: &Book, budgeted: &HashSet<CategoryId>) -> HashSet<CategoryId> {
-    let mut groups = HashSet::new();
-    for &b in budgeted {
-        let mut cur = book.category(b).and_then(|c| c.parent);
-        for _ in 0..16 {
-            let Some(p) = cur.and_then(|p| book.category(p)) else { break };
-            if p.level >= 1 {
-                groups.insert(p.id);
-            }
-            cur = p.parent;
-        }
-    }
-    groups
+    budgeted.iter().flat_map(|&b| book.category_ancestors(b)).filter(|&p| book.category(p).is_some_and(|p| p.level >= 1)).collect()
 }
 
 /// Budgeted vs actual for a period of whole months.

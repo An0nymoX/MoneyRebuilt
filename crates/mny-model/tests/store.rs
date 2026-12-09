@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use mny_model::store::{self, Sealer, StoreError};
-use mny_model::{AccountInput, AccountKind, Book};
+use mny_model::{AccountInput, AccountKind, Book, CategoryKind};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mrb-test-{}-{name}", std::process::id()));
@@ -82,4 +82,39 @@ fn backups_follow_the_password() {
     assert_eq!(std::fs::read(&other).unwrap(), other_bytes);
     assert_eq!(std::fs::read(&note).unwrap(), b"{}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_damaged_category_tree_is_repaired_when_the_file_opens() {
+    let mut b = Book::new_empty(0x040C);
+    let expense = b.category_root(CategoryKind::Expense).unwrap();
+    let income = b.category_root(CategoryKind::Income).unwrap();
+    let a = b.add_category(expense, "Boucle A").unwrap();
+    let c = b.add_category(a, "Boucle B").unwrap();
+    let below = b.add_category(c, "Sous B").unwrap();
+    let orphan = b.add_category(income, "Orpheline").unwrap();
+    let orphan_child = b.add_category(orphan, "Enfant").unwrap();
+    // Damage the tree: A and B are each other's parent, and the orphan's
+    // parent does not exist.
+    for cat in &mut b.categories {
+        if cat.id == a {
+            cat.parent = Some(c);
+        } else if cat.id == orphan {
+            cat.parent = Some(9_999);
+        }
+    }
+
+    let opened = store::from_bytes(&store::to_bytes(&b, None).unwrap(), None).unwrap();
+
+    // The cycle is broken: every category in it reaches the expense root.
+    for id in [a, c, below] {
+        assert_eq!(opened.category_ancestors(id).last(), Some(&expense), "category {id}");
+        assert_eq!(opened.category(id).unwrap().kind, CategoryKind::Expense);
+    }
+    assert_eq!(opened.category_ancestors(below).len(), 3);
+    // The orphan hangs under the root of its kind, with its child.
+    assert_eq!(opened.category(orphan).unwrap().parent, Some(income));
+    assert_eq!(opened.category_ancestors(orphan_child), vec![orphan, income]);
+    assert_eq!(opened.category_path(orphan_child), "Orpheline : Enfant");
+    assert_eq!(opened.top_category(orphan_child), Some(orphan));
 }
