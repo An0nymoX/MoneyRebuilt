@@ -1,15 +1,10 @@
 //! **Net worth** on a date: one definition for home, accounts and the report.
 
+mod common;
+
+use common::{d, eur};
 use mny_model::report::{Period, net_worth_series};
 use mny_model::{AccountGroup, AccountInput, AccountKind, Amount, Book, InvestAction, NaiveDate, Target, TradeInput, TxnInput};
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-
-fn eur(n: i64) -> Amount {
-    Amount::from_units(n)
-}
 
 fn spend(b: &mut Book, acct: i32, date: NaiveDate, amount: Amount) {
     b.add_transaction(&TxnInput::new(acct, date, amount)).unwrap();

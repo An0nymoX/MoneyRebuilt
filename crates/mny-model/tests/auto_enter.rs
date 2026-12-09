@@ -2,14 +2,11 @@
 //! automatiquement dans le Livre de comptes N jour(s) avant la date
 //! d'échéance", `BILL.cDaysAutoEnter`).
 
+mod common;
+
+use common::{d, sample_db};
 use mny_model::mnysave::save_to_money;
 use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, NaiveDate, ScheduleEnd, ScheduleInput, TxnInput};
-
-const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
 
 fn series(b: &mut Book, acct: i32, start: NaiveDate, units: i64, payee: &str, auto_enter: Option<u32>, end: ScheduleEnd) -> i32 {
     let mut t = TxnInput::new(acct, start, Amount::from_units(units));
@@ -19,12 +16,12 @@ fn series(b: &mut Book, acct: i32, start: NaiveDate, units: i64, payee: &str, au
 
 /// Dates of the transactions with this payee.
 fn dates(b: &Book, payee: &str) -> Vec<NaiveDate> {
-    let p = b.payees.iter().find(|p| p.name == payee).map(|p| p.id);
-    b.transactions.iter().filter(|t| t.payee == p).map(|t| t.date).collect()
+    let p = b.payees().iter().find(|p| p.name == payee).map(|p| p.id);
+    b.transactions().iter().filter(|t| t.payee == p).map(|t| t.date).collect()
 }
 
 fn sched(b: &Book, id: i32) -> &mny_model::Scheduled {
-    b.scheduled.iter().find(|s| s.id == id).unwrap()
+    b.scheduled().iter().find(|s| s.id == id).unwrap()
 }
 
 #[test]
@@ -66,24 +63,22 @@ fn records_what_is_due_and_nothing_else() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn money_setting_is_read_and_written() {
-    if !std::path::Path::new(SAMPLE).exists() {
-        return;
-    }
-    let db = mny_jet::Database::open(SAMPLE, None).unwrap();
+    let db = sample_db();
     let mut book = Book::from_database(&db).unwrap();
     // Money's sample: 6 bills by hand, 3 on the day, 1 three days ahead.
-    let count = |b: &Book, v: Option<u32>| b.scheduled.iter().filter(|s| s.auto_enter == v).count();
+    let count = |b: &Book, v: Option<u32>| b.scheduled().iter().filter(|s| s.auto_enter == v).count();
     assert_eq!((count(&book, None), count(&book, Some(0)), count(&book, Some(3))), (6, 3, 1));
 
-    let first = book.scheduled.iter().find(|s| s.auto_enter.is_none()).unwrap().id;
+    let first = book.scheduled().iter().find(|s| s.auto_enter.is_none()).unwrap().id;
     let mut input = book.schedule_input(first).unwrap();
     input.auto_enter = Some(5);
     book.update_scheduled(first, &input).unwrap();
     let back = save_to_money(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
     let reread = Book::from_database(&back).unwrap();
-    assert_eq!(reread.scheduled.iter().find(|s| s.id == first).unwrap().auto_enter, Some(5));
+    assert_eq!(reread.scheduled().iter().find(|s| s.id == first).unwrap().auto_enter, Some(5));
     assert_eq!((count(&reread, None), count(&reread, Some(0)), count(&reread, Some(5))), (5, 3, 1));
     let raw: Vec<i32> = back.table("BILL").unwrap().rows(&back).unwrap().iter().map(|r| r.get("cDaysAutoEnter").as_i32().unwrap()).collect();
     assert_eq!(raw.iter().filter(|&&n| n == -1).count(), 5);

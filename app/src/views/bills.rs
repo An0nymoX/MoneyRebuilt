@@ -119,8 +119,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut BillsState) -> Option<Action> {
         let p = pal(ui);
         let sym = doc.default_sym();
 
-        let active: Vec<&Scheduled> = book.scheduled.iter().filter(|s| !s.finished).collect();
-        let done: Vec<&Scheduled> = book.scheduled.iter().filter(|s| s.finished).collect();
+        let active: Vec<&Scheduled> = book.scheduled().iter().filter(|s| !s.finished).collect();
+        let done: Vec<&Scheduled> = book.scheduled().iter().filter(|s| s.finished).collect();
         header(ui, crate::i18n::t("Bills & deposits"), &crate::trf!("{} active · {} completed", active.len(), done.len()));
 
         let horizon = doc.as_of + Duration::days(30);
@@ -356,7 +356,7 @@ fn series_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut BillsState) -> Opt
                 ui.end_row();
             });
             if let Some(id) = d.editing
-                && let Some(s) = book.scheduled.iter().find(|s| s.id == id)
+                && let Some(s) = book.scheduled_by_id(id)
                 && s.next_index > 0
             {
                 ui.label(weak(ui, crate::trf!("{} occurrences already recorded stay counted.", s.next_index)).size(11.5));
@@ -423,7 +423,7 @@ fn record_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut BillsState) -> Opt
     {
         let book = &doc.book;
         let fmt = &doc.fmt;
-        let name = book.scheduled.iter().find(|s| s.id == r.id).map(|s| book.payee_name(s.template.payee).to_string()).unwrap_or_default();
+        let name = book.scheduled_by_id(r.id).map(|s| book.payee_name(s.template.payee).to_string()).unwrap_or_default();
         let res = forms::dialog(ctx, "record_dialog", &crate::trf!("Record “{name}”"), 760.0, |ui| {
             ui.label(weak(ui, crate::i18n::t("Adjust the amount or date if this occurrence differs, then record it in the register.")));
             ui.add_space(8.0);

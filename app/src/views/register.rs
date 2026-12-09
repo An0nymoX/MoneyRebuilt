@@ -6,9 +6,10 @@ use std::collections::HashSet;
 use chrono::NaiveDate;
 use eframe::egui::{self, Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
+use mny_model::edit::EditError;
 use mny_model::performance::open_positions;
 use mny_model::report::PeriodPreset;
-use mny_model::{AccountId, AccountKind, Amount, InvestAction, SecurityId, Status, Transaction, TxnId};
+use mny_model::{AccountId, AccountKind, Amount, InvestAction, SecurityId, Status, Transaction, TxnId, TxnInput};
 
 use crate::app::{Action, Doc, Outcome};
 use crate::forms;
@@ -31,6 +32,17 @@ pub struct RegisterState {
     reconcile: Option<Reconcile>,
     trade: Option<TradeForm>,
     import: Option<crate::views::import::ImportDialog>,
+    unreconcile: Option<Unreconcile>,
+}
+
+/// An Unreconcile waiting for the user's confirmation.
+enum Unreconcile {
+    /// Asked for from the row's context menu or its R marker.
+    Only(TxnId),
+    /// An edit refused because a Leg is Reconciled: Unreconcile, then save it.
+    Edit(TxnId, Box<TxnInput>),
+    /// A delete refused for the same reason.
+    Delete(TxnId),
 }
 
 impl Default for RegisterState {
@@ -47,6 +59,7 @@ impl Default for RegisterState {
             reconcile: None,
             trade: None,
             import: None,
+            unreconcile: None,
         }
     }
 }
@@ -59,6 +72,7 @@ impl RegisterState {
         self.range = PeriodPreset::AllDates;
         self.reconcile = None;
         self.trade = None;
+        self.unreconcile = None;
         self.scrolled_for = Some(acct);
         self.selected = Some(id);
         self.scroll_to = Some(id);
@@ -107,6 +121,8 @@ enum Pending {
     Deselect,
     New,
     Reconcile(Vec<TxnId>, Status),
+    AskUnreconcile(TxnId),
+    ConfirmUnreconcile,
     Import,
     Export,
 }
@@ -184,7 +200,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         let rows = all
             .into_iter()
             .filter(|(i, _)| {
-                let t = &book.transactions[*i];
+                let t = &book.transactions()[*i];
                 range.contains(t.date) && matches(doc, t, &needle)
             })
             .collect();
@@ -206,7 +222,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     let table_h = (ui.available_height() - below - 94.0).max(140.0); // card margins, header row, footer
     let scroll_to_end = st.scrolled_for != Some(acct_id);
     st.scrolled_for = Some(acct_id);
-    let scroll_row = st.scroll_to.take().and_then(|id| cache.rows.iter().position(|(i, _)| book.transactions[*i].id == id));
+    let scroll_row = st.scroll_to.take().and_then(|id| cache.rows.iter().position(|(i, _)| book.transactions()[*i].id == id));
 
     card(ui, |ui| {
         ui.set_min_width(ui.available_width());
@@ -263,7 +279,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         .body(|body| {
             body.rows(24.0, cache.rows.len(), |mut row| {
                 let (idx, bal) = cache.rows[row.index()];
-                let t = &book.transactions[idx];
+                let t = &book.transactions()[idx];
                 row.set_selected(st.selected == Some(t.id));
                 for c in &cols {
                     row.col(|ui| {
@@ -272,8 +288,17 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
                         }
                     });
                 }
-                if row.response().clicked() {
+                let resp = row.response();
+                if resp.clicked() {
                     pending.push(if st.selected == Some(t.id) { Pending::Deselect } else { Pending::Select(t.id) });
+                }
+                if editable && t.status == Status::Reconciled {
+                    resp.context_menu(|ui| {
+                        if ui.button(crate::i18n::t("Unreconcile…")).clicked() {
+                            pending.push(Pending::AskUnreconcile(t.id));
+                            ui.close();
+                        }
+                    });
                 }
             });
         });
@@ -321,6 +346,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     }
 
     reconcile_dialog(ui.ctx(), doc, acct_id, st, &mut pending);
+    unreconcile_dialog(ui.ctx(), st, &mut pending);
     if let Some(d) = &mut st.import
         && let Some(done) = crate::views::import::dialog(ui.ctx(), doc, acct_id, d)
     {
@@ -356,30 +382,38 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
             }
             Pending::Form(FormAction::Submit(input)) => {
                 let f = st.form.as_mut().expect("form");
+                let mut refused = false;
                 let result = match f.editing {
-                    Some(id) => doc.apply(crate::i18n::t("edit transaction"), |b| b.update_transaction(id, &input).map(|_| Outcome::Txn(id))),
+                    Some(id) => doc.apply(crate::i18n::t("edit transaction"), |b| {
+                        b.update_transaction(id, &input).inspect_err(|e| refused = *e == EditError::Reconciled).map(|_| Outcome::Txn(id))
+                    }),
                     None => doc.apply(crate::i18n::t("new transaction"), |b| b.add_transaction(&input).map(Outcome::Txn)),
                 };
-                match result {
-                    Ok(Outcome::Txn(id)) => {
+                match (result, f.editing) {
+                    (Ok(Outcome::Txn(id)), _) => {
                         st.selected = None;
                         f.reset();
                         f.date = input.date;
                         st.scroll_to = Some(id);
                     }
-                    Ok(_) => f.reset(),
-                    Err(e) => f.error = Some(e),
+                    (Ok(_), _) => f.reset(),
+                    (Err(_), Some(id)) if refused => st.unreconcile = Some(Unreconcile::Edit(id, Box::new(input))),
+                    (Err(e), _) => f.error = Some(e),
                 }
             }
             Pending::Form(FormAction::Delete) => {
                 let f = st.form.as_mut().expect("form");
                 if let Some(id) = f.editing {
-                    match doc.apply(crate::i18n::t("delete transaction"), |b| b.delete_transaction(id).map(|_| Outcome::Done)) {
+                    let mut refused = false;
+                    match doc.apply(crate::i18n::t("delete transaction"), |b| {
+                        b.delete_transaction(id).inspect_err(|e| refused = *e == EditError::Reconciled).map(|_| Outcome::Done)
+                    }) {
                         Ok(_) => {
                             st.selected = None;
                             f.reset();
                             action = Some(Action::Toast(crate::i18n::t("Transaction deleted — Ctrl+Z to undo.").into()));
                         }
+                        Err(_) if refused => st.unreconcile = Some(Unreconcile::Delete(id)),
                         Err(e) => f.error = Some(e),
                     }
                 }
@@ -387,8 +421,65 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
             Pending::ToggleCleared(id) => {
                 if let Some(t) = doc.book.txn(id) {
                     let next = if t.status == Status::Uncleared { Status::Cleared } else { Status::Uncleared };
-                    if t.status != Status::Reconciled {
-                        let _ = doc.apply(crate::i18n::t("mark cleared"), |b| b.set_status(id, next).map(|_| Outcome::Done));
+                    let mut refused = false;
+                    let _ = doc.apply(crate::i18n::t("mark cleared"), |b| {
+                        b.set_status(id, next).inspect_err(|e| refused = *e == EditError::Reconciled).map(|_| Outcome::Done)
+                    });
+                    if refused {
+                        st.unreconcile = Some(Unreconcile::Only(id));
+                    }
+                }
+            }
+            Pending::AskUnreconcile(id) => st.unreconcile = Some(Unreconcile::Only(id)),
+            Pending::ConfirmUnreconcile => {
+                let Some(u) = st.unreconcile.take() else { continue };
+                let f = st.form.as_mut().expect("form");
+                // Every Reconciled Leg of the group goes back to Cleared, and
+                // the refused change is made, in one undo step.
+                let unreconcile_all = |b: &mut mny_model::Book, id: TxnId| b.reconciled_legs(id).into_iter().try_for_each(|l| b.unreconcile(l));
+                match u {
+                    Unreconcile::Only(id) => {
+                        match doc.apply(crate::i18n::t("unreconcile"), |b| b.unreconcile(id).map(|_| Outcome::Done)) {
+                            Ok(_) => action = Some(Action::Toast(crate::i18n::t("Transaction unreconciled — Ctrl+Z to undo.").into())),
+                            Err(e) => action = Some(Action::Toast(e)),
+                        }
+                        // A form showing it must show its new status.
+                        if f.editing == Some(id)
+                            && let Ok(input) = doc.book.input_for(id)
+                        {
+                            *f = TxnForm::from_input(Some(id), &input, &doc.fmt);
+                        }
+                    }
+                    Unreconcile::Edit(id, mut input) => {
+                        let result = doc.apply(crate::i18n::t("edit transaction"), |b| {
+                            unreconcile_all(b, id)?;
+                            if input.status == Status::Reconciled {
+                                input.status = Status::Cleared;
+                            }
+                            b.update_transaction(id, &input).map(|_| Outcome::Txn(id))
+                        });
+                        match result {
+                            Ok(_) => {
+                                st.selected = None;
+                                f.reset();
+                                f.date = input.date;
+                                st.scroll_to = Some(id);
+                            }
+                            Err(e) => f.error = Some(e),
+                        }
+                    }
+                    Unreconcile::Delete(id) => {
+                        match doc.apply(crate::i18n::t("delete transaction"), |b| {
+                            unreconcile_all(b, id)?;
+                            b.delete_transaction(id).map(|_| Outcome::Done)
+                        }) {
+                            Ok(_) => {
+                                st.selected = None;
+                                f.reset();
+                                action = Some(Action::Toast(crate::i18n::t("Transaction deleted — Ctrl+Z to undo.").into()));
+                            }
+                            Err(e) => f.error = Some(e),
+                        }
                     }
                 }
             }
@@ -584,10 +675,15 @@ fn cell(ui: &mut Ui, doc: &Doc, t: &Transaction, balance: Amount, col: Col, edit
             } else {
                 RichText::new(m).strong().color(if m == crate::i18n::t("R") { p.positive } else { p.accent })
             };
-            let sense = if editable && t.status != Status::Reconciled { Sense::click() } else { Sense::hover() };
+            let sense = if editable { Sense::click() } else { Sense::hover() };
             let r = ui.add(egui::Label::new(text.size(11.5)).sense(sense));
-            if editable && t.status != Status::Reconciled {
-                return r.on_hover_text(crate::i18n::t("Click to mark cleared / not cleared")).clicked();
+            if editable {
+                let hint = if t.status == Status::Reconciled {
+                    crate::i18n::t("Reconciled: click to unreconcile")
+                } else {
+                    crate::i18n::t("Click to mark cleared / not cleared")
+                };
+                return r.on_hover_text(hint).clicked();
             }
         }
         Col::Payment if t.amount.cents() < 0 => right(ui, RichText::new(fmt.amount(t.amount.abs()))),
@@ -802,6 +898,40 @@ fn reconcile_dialog(ctx: &egui::Context, doc: &Doc, acct: AccountId, st: &mut Re
     });
     if res.dismissed || close {
         st.reconcile = None;
+    }
+}
+
+/// Asks before an Unreconcile: alone, or to let a refused edit or delete through.
+fn unreconcile_dialog(ctx: &egui::Context, st: &mut RegisterState, pending: &mut Vec<Pending>) {
+    let Some(u) = &st.unreconcile else { return };
+    let (title, text, ok_text) = match u {
+        Unreconcile::Only(_) => (
+            crate::i18n::t("Unreconcile this transaction?"),
+            crate::i18n::t("It goes back to Cleared, so the balance you reconciled against your statement no longer includes it."),
+            crate::i18n::t("Unreconcile"),
+        ),
+        Unreconcile::Edit(..) => (
+            crate::i18n::t("Unreconcile and edit?"),
+            crate::i18n::t(
+                "This change would alter a reconciled transaction's amount, account or status. Unreconcile it (back to Cleared) and save the change?",
+            ),
+            crate::i18n::t("Unreconcile and save"),
+        ),
+        Unreconcile::Delete(_) => (
+            crate::i18n::t("Unreconcile and delete?"),
+            crate::i18n::t("This transaction is reconciled. Unreconcile it and delete it?"),
+            crate::i18n::t("Unreconcile and delete"),
+        ),
+    };
+    let mut answer = (false, false);
+    let res = forms::dialog(ctx, "unreconcile_dialog", title, 440.0, |ui| {
+        ui.label(text);
+        answer = forms::dialog_buttons(ui, ok_text);
+    });
+    if answer.0 {
+        pending.push(Pending::ConfirmUnreconcile);
+    } else if answer.1 || res.dismissed {
+        st.unreconcile = None;
     }
 }
 
@@ -1071,7 +1201,7 @@ fn trade_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut RegisterState) -> O
                 ui.end_row();
                 ui.label(weak(ui, crate::i18n::t("Security")));
                 ui.horizontal(|ui| {
-                    let mut secs: Vec<_> = book.securities.iter().collect();
+                    let mut secs: Vec<_> = book.securities().iter().collect();
                     secs.sort_by_key(|s| s.name.to_lowercase());
                     let text = book.security(f.security).map_or(crate::i18n::t("New security…").to_string(), |s| s.name.clone());
                     forms::combo(ui, "trade_sec", crate::i18n::t("Security"), text, 220.0, |ui| {

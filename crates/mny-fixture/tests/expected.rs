@@ -1,5 +1,6 @@
 //! Generates the large fixture, writes it, reads it back through `mny-model`
-//! and checks every expected result (skipped if Money's sample is absent).
+//! and checks every expected result. Its template is Money 2005's sample
+//! file: run with `--include-ignored` where Money is installed.
 
 use std::sync::OnceLock;
 
@@ -15,23 +16,18 @@ fn as_of(book: &Book) -> NaiveDate {
 
 const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
 
-fn fixture() -> Option<&'static (Book, Expected)> {
-    static F: OnceLock<Option<(Book, Expected)>> = OnceLock::new();
+fn fixture() -> &'static (Book, Expected) {
+    static F: OnceLock<(Book, Expected)> = OnceLock::new();
     F.get_or_init(|| {
-        if !std::path::Path::new(SAMPLE).exists() {
-            eprintln!("sample.mny not found; skipping");
-            return None;
-        }
-        let db = mny_jet::Database::open(SAMPLE, None).expect("template");
+        let db = mny_jet::Database::open(SAMPLE, None).expect("Money 2005's sample.mny is installed");
         let f = fx::generate(&db);
         let dir = std::env::temp_dir().join(format!("mny-fixture-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("big.mny");
         std::fs::write(&path, &f.bytes).unwrap();
         let book = Book::open(&path, None).expect("fixture opens");
-        Some((book, f.expected))
+        (book, f.expected)
     })
-    .as_ref()
 }
 
 fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
@@ -39,24 +35,26 @@ fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn size_and_shape() {
-    let Some((book, exp)) = fixture() else { return };
-    assert_eq!(book.transactions.len(), exp.posted);
+    let (book, exp) = fixture();
+    assert_eq!(book.transactions().len(), exp.posted);
     assert!(exp.posted > 5_000, "a big file: {} posted transactions", exp.posted);
-    assert_eq!(book.transactions.iter().filter(|t| t.is_split()).count(), exp.split_parents);
-    assert_eq!(book.skipped, 0);
-    assert_eq!(book.accounts.len(), exp.balances.len());
+    assert_eq!(book.transactions().iter().filter(|t| t.is_split()).count(), exp.split_parents);
+    assert_eq!(book.skipped(), 0);
+    assert_eq!(book.accounts().len(), exp.balances.len());
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn native_round_trip_and_edit_after_import() {
-    let Some((book, exp)) = fixture() else { return };
+    let (book, exp) = fixture();
     let mut b = mny_model::store::from_bytes(&mny_model::store::to_bytes(book, None).unwrap(), None).unwrap();
     for (id, bal) in &exp.balances {
         assert_eq!(b.balance(*id), Amount(*bal), "{}", exp.names[id]);
     }
     // Every transfer in the imported data is linked, so it can be edited.
-    let t = b.transactions.iter().rev().find(|t| t.transfer.is_some() && t.splits.is_empty() && t.trade.is_none()).unwrap().id;
+    let t = b.transactions().iter().rev().find(|t| t.transfer.is_some() && t.splits.is_empty() && t.trade.is_none()).unwrap().id;
     let mut input = b.input_for(t).unwrap();
     let before = (
         b.balance(input.account),
@@ -73,24 +71,28 @@ fn native_round_trip_and_edit_after_import() {
     };
     assert_eq!(b.balance(input.account), before.0 + Amount::from_units(-1));
     assert_eq!(b.balance(other), before.1 + Amount::from_units(1));
-    // Mortgage payments (split with a transfer line) delete as one unit.
-    let pay = b.transactions.iter().find(|t| t.splits.iter().any(|s| s.transfer == Some(MORTGAGE))).unwrap().id;
-    let n = b.transactions.len();
+    // Mortgage payments (split with a transfer line) delete as one unit
+    // (a Reconciled one is final, so take one that is not).
+    let pay =
+        b.transactions().iter().find(|t| t.splits.iter().any(|s| s.transfer == Some(MORTGAGE)) && b.reconciled_legs(t.id).is_empty()).unwrap().id;
+    let n = b.transactions().len();
     b.delete_transaction(pay).unwrap();
-    assert_eq!(b.transactions.len(), n - 2);
+    assert_eq!(b.transactions().len(), n - 2);
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn every_balance_matches() {
-    let Some((book, exp)) = fixture() else { return };
+    let (book, exp) = fixture();
     for (id, bal) in &exp.balances {
         assert_eq!(book.balance(*id), Amount(*bal), "balance of {}", exp.names[id]);
     }
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn closed_and_watch_accounts() {
-    let Some((book, _)) = fixture() else { return };
+    let (book, _) = fixture();
     let old = book.account(fx::OLD_SAVINGS).unwrap();
     assert!(old.closed);
     assert_eq!(book.balance(old.id), Amount::ZERO);
@@ -99,8 +101,9 @@ fn closed_and_watch_accounts() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn investments_hold_the_right_shares_and_include_cash() {
-    let Some((book, exp)) = fixture() else { return };
+    let (book, exp) = fixture();
     for acct in [PEA, USD_INV] {
         let held = open_positions(book, acct, as_of(book));
         let expected: Vec<_> = exp.holdings.iter().filter(|((a, _), q)| *a == acct && **q > 0.0).collect();
@@ -122,8 +125,9 @@ fn investments_hold_the_right_shares_and_include_cash() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn net_worth_converts_dollars() {
-    let Some((book, exp)) = fixture() else { return };
+    let (book, exp) = fixture();
     let nw = book.net_worth(as_of(book));
     assert!(nw.unconverted.is_empty(), "every account converts");
     let nw = nw.total;
@@ -135,8 +139,9 @@ fn net_worth_converts_dollars() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn loan_and_card_balances() {
-    let Some((book, exp)) = fixture() else { return };
+    let (book, exp) = fixture();
     // Mortgage: -200 000 + principal repaid; every payment is a split of a
     // transfer (principal) and the interest expense.
     let paid = exp.bills[&2].paid as i64;
@@ -150,11 +155,12 @@ fn loan_and_card_balances() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn bills_progress_and_end() {
-    let Some((book, exp)) = fixture() else { return };
-    assert_eq!(book.scheduled.len(), exp.bills.len());
+    let (book, exp) = fixture();
+    assert_eq!(book.scheduled().len(), exp.bills.len());
     for (id, b) in &exp.bills {
-        let s = book.scheduled.iter().find(|s| s.id == *id).expect("bill loaded");
+        let s = book.scheduled().iter().find(|s| s.id == *id).expect("bill loaded");
         assert_eq!(s.next_index, b.paid, "{}: paid occurrences", b.name);
         assert_eq!(s.finished, b.finished, "{}: finished", b.name);
         assert_eq!(s.next_date, b.next, "{}: next date", b.name);
@@ -169,8 +175,9 @@ fn bills_progress_and_end() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn monthly_cash_flow_matches() {
-    let Some((book, exp)) = fixture() else { return };
+    let (book, exp) = fixture();
     let flow = monthly_cash_flow(book, Period { start: fx::start(), end: fx::end() }, &AccountFilter::default());
     assert_eq!(flow.len(), exp.month_flow.len());
     for m in flow {
@@ -180,8 +187,9 @@ fn monthly_cash_flow_matches() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn budget_with_bills_for_october_2026() {
-    let Some((book, exp)) = fixture() else { return };
+    let (book, exp) = fixture();
     let b = book.default_budget().unwrap();
     assert_eq!(b.id, 1);
     let r = budget_report(book, b, Period::month(2026, 10), &AccountFilter::default());

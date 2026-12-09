@@ -1,11 +1,10 @@
 //! Period presets: each label gives one Period, the same on every screen.
 
+mod common;
+
+use common::d;
 use mny_model::report::{Period, PeriodPreset};
 use mny_model::{AccountInput, AccountKind, Amount, Book, NaiveDate, TxnInput};
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
 
 fn p(start: NaiveDate, end: NaiveDate) -> Period {
     Period { start, end }

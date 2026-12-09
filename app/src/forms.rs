@@ -375,7 +375,7 @@ fn payee_matches<'b>(book: &'b Book, text: &str) -> Vec<&'b str> {
     }
     let mut starts = Vec::new();
     let mut contains = Vec::new();
-    for p in book.payees.iter().filter(|p| !p.hidden) {
+    for p in book.payees().iter().filter(|p| !p.hidden) {
         let f = fold(&p.name);
         if f.starts_with(&needle) {
             starts.push(p.name.as_str());

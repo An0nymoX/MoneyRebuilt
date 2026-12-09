@@ -30,7 +30,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
         header(
             ui,
             crate::i18n::t("Overview"),
-            &crate::trf!("As of {}  ·  {} accounts  ·  {} transactions", fmt.date(doc.as_of), open_accounts, book.transactions.len()),
+            &crate::trf!("As of {}  ·  {} accounts  ·  {} transactions", fmt.date(doc.as_of), open_accounts, book.transactions().len()),
         );
 
         ui.columns(4, |cols| {
@@ -144,7 +144,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
                     ui.set_min_width(ui.available_width());
                     section_title(ui, crate::i18n::t("Upcoming bills & deposits"));
                     let horizon = doc.as_of + Duration::days(45);
-                    let upcoming: Vec<_> = book.scheduled.iter().filter(|s| s.next_date.is_some_and(|d| d <= horizon)).take(10).collect();
+                    let upcoming: Vec<_> = book.scheduled().iter().filter(|s| s.next_date.is_some_and(|d| d <= horizon)).take(10).collect();
                     if upcoming.is_empty() {
                         ui.label(weak(ui, crate::i18n::t("Nothing scheduled in the next 45 days.")));
                     }
@@ -162,7 +162,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
                             });
                         });
                     }
-                    if !book.scheduled.is_empty() && ui.link(crate::i18n::t("See all scheduled transactions →")).clicked() {
+                    if !book.scheduled().is_empty() && ui.link(crate::i18n::t("See all scheduled transactions →")).clicked() {
                         *action = Some(Action::Nav(Nav::Bills));
                     }
                 });

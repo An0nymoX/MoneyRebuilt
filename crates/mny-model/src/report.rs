@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDate};
 
-use crate::{AccountId, AccountKind, Amount, Book, Budget, CategoryId, CategoryKind, PayeeId, Transaction, TxnId};
+use crate::{AccountId, AccountKind, Amount, Book, Budget, CategoryId, CategoryKind, PayeeId, TxnId};
 
 /// Inclusive date range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,27 +83,8 @@ pub fn add_months(d: NaiveDate, n: i32) -> NaiveDate {
     checked_add_months(d, n).unwrap_or(if n >= 0 { NaiveDate::MAX } else { NaiveDate::MIN })
 }
 
-/// Category-bearing lines of a transaction: the splits, or the whole amount.
-/// Transfers are not income or expense and are omitted.
-pub fn category_lines(t: &Transaction) -> Vec<(Option<CategoryId>, Amount)> {
-    lines_with_memo(t).into_iter().map(|(c, a, _)| (c, a)).collect()
-}
-
-/// [`category_lines`] with each line's memo (a split line's own, or else
-/// the transaction's).
-fn lines_with_memo(t: &Transaction) -> Vec<(Option<CategoryId>, Amount, &str)> {
-    if t.is_split() {
-        t.splits
-            .iter()
-            .filter(|s| s.transfer.is_none())
-            .map(|s| (s.category, s.amount, if s.memo.is_empty() { t.memo.as_str() } else { s.memo.as_str() }))
-            .collect()
-    } else if t.transfer.is_some() || t.is_investment() {
-        Vec::new()
-    } else {
-        vec![(t.category, t.amount, t.memo.as_str())]
-    }
-}
+pub use crate::category_tree::category_lines;
+use crate::category_tree::lines_with_memo;
 
 /// Which accounts a report covers.
 #[derive(Debug, Clone, Default)]
@@ -158,10 +139,7 @@ fn counted_lines(book: &Book, period: Period, filter: &AccountFilter, kind: Cate
     let mut out = Vec::new();
     for t in book.transactions.iter().filter(|t| period.contains(t.date) && filter.includes(book, t.account)) {
         for (cat, amt, memo) in lines_with_memo(t) {
-            let k = cat.and_then(|c| book.category(c)).map(|c| c.kind);
-            // Uncategorised lines are classified by sign.
-            let line_kind = k.unwrap_or(if amt.is_negative() { CategoryKind::Expense } else { CategoryKind::Income });
-            if line_kind != kind {
+            if book.line_kind(cat, amt) != kind {
                 continue;
             }
             out.push(CategoryLine {
@@ -197,11 +175,21 @@ pub fn category_detail(
 
 /// Totals per category for one kind, optionally rolled up to top-level categories.
 pub fn by_category(book: &Book, period: Period, filter: &AccountFilter, kind: CategoryKind, rollup: bool) -> Vec<CategoryTotal> {
+    let lines = counted_lines(book, period, filter, kind, rollup);
     let mut acc: HashMap<Option<CategoryId>, (Amount, usize)> = HashMap::new();
-    for l in counted_lines(book, period, filter, kind, rollup) {
+    for l in &lines {
         let e = acc.entry(l.key).or_default();
         e.0 += l.amount;
         e.1 += 1;
+    }
+    if rollup {
+        // Top-level totals come from the tree's roll-up, as in the category list.
+        let rolled = book.roll_up(lines.iter().filter_map(|l| Some((l.category?, l.amount))));
+        for (key, v) in acc.iter_mut() {
+            if let Some(r) = key.and_then(|k| rolled.get(&k)) {
+                *v = (r.total, r.count);
+            }
+        }
     }
     let mut out: Vec<CategoryTotal> = acc
         .into_iter()
@@ -242,8 +230,7 @@ pub fn monthly_cash_flow(book: &Book, period: Period, filter: &AccountFilter) ->
     for t in book.transactions.iter().filter(|t| period.contains(t.date) && filter.includes(book, t.account)) {
         let Some(m) = map.get_mut(&(t.date.year(), t.date.month())) else { continue };
         for (cat, amt) in category_lines(t) {
-            let kind = cat.and_then(|c| book.category(c)).map(|c| c.kind);
-            match kind.unwrap_or(if amt.is_negative() { CategoryKind::Expense } else { CategoryKind::Income }) {
+            match book.line_kind(cat, amt) {
                 CategoryKind::Income => m.income += amt,
                 CategoryKind::Expense => m.expense -= amt,
             }
@@ -406,13 +393,10 @@ pub fn budget_report(book: &Book, budget: &Budget, period: Period, filter: &Acco
         for (cat, amt) in category_lines(t) {
             match cat.and_then(anchor) {
                 Some(a) => *actual.entry(a).or_default() += amt,
-                None => {
-                    let kind = cat.and_then(|c| book.category(c)).map(|c| c.kind);
-                    match kind.unwrap_or(if amt.is_negative() { CategoryKind::Expense } else { CategoryKind::Income }) {
-                        CategoryKind::Expense => report.unbudgeted_expense -= amt,
-                        CategoryKind::Income => report.unbudgeted_income += amt,
-                    }
-                }
+                None => match book.line_kind(cat, amt) {
+                    CategoryKind::Expense => report.unbudgeted_expense -= amt,
+                    CategoryKind::Income => report.unbudgeted_income += amt,
+                },
             }
         }
     }
