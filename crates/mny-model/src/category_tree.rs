@@ -2,13 +2,79 @@
 //! Category path, top category, subtree, roots, display order) and the one
 //! rule for finding a category by its Category path.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::search::fold;
 use crate::{Book, Category, CategoryId, CategoryKind};
 
-/// Deepest chain walked before giving up on a damaged (cyclic) tree.
-const MAX_DEPTH: usize = 16;
+/// Repairs a category tree read from a file, which may be damaged: the
+/// level-0 categories are the roots; a cycle is broken at its top-most
+/// member (lowest stored level), and that member and every orphan (a
+/// missing parent, or none) are attached to the root of their kind. Then
+/// each category takes the level of its depth and the kind of its root.
+///
+/// Runs once whenever a Book is built from a file, so that no walk up the
+/// tree needs a guard afterwards.
+pub(crate) fn repair(categories: &mut [Category]) {
+    let index: HashMap<CategoryId, usize> = categories.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+    let root_of_kind = |kind: CategoryKind| {
+        let roots = || categories.iter().filter(|c| c.level == 0);
+        roots().find(|c| c.kind == kind).or_else(|| roots().next()).map(|c| c.id)
+    };
+    let roots: Vec<Option<CategoryId>> = [CategoryKind::Income, CategoryKind::Expense].into_iter().map(root_of_kind).collect();
+    let attach = |c: &mut Category| {
+        let root = if c.kind == CategoryKind::Income { roots[0] } else { roots[1] };
+        c.parent = root.filter(|r| *r != c.id);
+    };
+
+    let mut sound: HashSet<usize> = HashSet::new();
+    for (i, c) in categories.iter_mut().enumerate() {
+        if c.level == 0 {
+            c.parent = None;
+            sound.insert(i);
+        }
+    }
+    for start in 0..categories.len() {
+        let mut path: Vec<usize> = Vec::new();
+        let mut cur = start;
+        while !sound.contains(&cur) {
+            if let Some(pos) = path.iter().position(|&p| p == cur) {
+                let cut = path[pos..].iter().copied().min_by_key(|&p| (categories[p].level, categories[p].id)).expect("a cycle has members");
+                attach(&mut categories[cut]);
+                break;
+            }
+            path.push(cur);
+            match categories[cur].parent.and_then(|p| index.get(&p).copied()) {
+                Some(p) => cur = p,
+                None => {
+                    attach(&mut categories[cur]);
+                    break;
+                }
+            }
+        }
+        sound.extend(path);
+    }
+
+    // The tree is now sound: each walk up ends at a root or at a parentless
+    // category (only when the file has no root at all).
+    for i in 0..categories.len() {
+        if categories[i].level == 0 {
+            continue;
+        }
+        let mut depth = 1;
+        let mut top = i;
+        while let Some(p) = categories[top].parent.and_then(|p| index.get(&p).copied()) {
+            top = p;
+            depth += 1;
+        }
+        if categories[top].level == 0 {
+            categories[i].level = depth - 1;
+            categories[i].kind = categories[top].kind;
+        } else {
+            categories[i].level = depth;
+        }
+    }
+}
 
 impl Book {
     /// The ancestors of a category, nearest first, ending with its income or
@@ -17,9 +83,6 @@ impl Book {
         let mut out = Vec::new();
         let mut cur = self.category(id).and_then(|c| c.parent).and_then(|p| self.category(p));
         while let Some(c) = cur {
-            if out.len() > MAX_DEPTH {
-                break;
-            }
             out.push(c.id);
             cur = c.parent.and_then(|p| self.category(p));
         }

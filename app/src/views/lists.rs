@@ -69,17 +69,10 @@ pub fn categories(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Act
         }
         let mut rolled: HashMap<CategoryId, (Amount, usize)> = own.clone();
         for (&c, &(a, n)) in &own {
-            let mut cur = book.category(c).and_then(|x| x.parent);
-            let mut guard = 0;
-            while let Some(pid) = cur {
+            for pid in book.category_ancestors(c) {
                 let e = rolled.entry(pid).or_default();
                 e.0 += a;
                 e.1 += n;
-                cur = book.category(pid).and_then(|x| x.parent);
-                guard += 1;
-                if guard > 16 {
-                    break;
-                }
             }
         }
 

@@ -181,17 +181,8 @@ fn load_categories(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     const INCOME_NAMES: [&str; 6] = ["INCOME", "REVENUS", "EINNAHMEN", "INGRESOS", "ENTRATE", "INKOMSTEN"];
     let income_root = roots.iter().find(|c| INCOME_NAMES.iter().any(|n| c.name.to_uppercase().starts_with(n))).or(roots.first()).map(|c| c.id);
 
-    let parent_of: HashMap<i32, Option<i32>> = raw.iter().map(|c| (c.id, c.parent)).collect();
-    let root_of = |mut cid: i32| -> i32 {
-        for _ in 0..16 {
-            match parent_of.get(&cid).copied().flatten() {
-                Some(p) => cid = p,
-                None => break,
-            }
-        }
-        cid
-    };
-
+    // Every category starts as an expense; the repair gives each the kind of
+    // the root it hangs under (orphans go under the expense root).
     book.categories = raw
         .iter()
         .map(|c| Category {
@@ -199,11 +190,12 @@ fn load_categories(db: &Database, book: &mut Book) -> Result<(), LoadError> {
             name: c.name.clone(),
             parent: c.parent,
             level: c.level,
-            kind: if Some(root_of(c.id)) == income_root { CategoryKind::Income } else { CategoryKind::Expense },
+            kind: if Some(c.id) == income_root { CategoryKind::Income } else { CategoryKind::Expense },
             hidden: c.hidden,
             tax_related: c.tax,
         })
         .collect();
+    crate::category_tree::repair(&mut book.categories);
     Ok(())
 }
 
