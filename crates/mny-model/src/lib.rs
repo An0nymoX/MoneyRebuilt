@@ -30,7 +30,7 @@ pub use amount::Amount;
 pub use category_tree::{Rollup, category_lines};
 pub use chrono::NaiveDate;
 pub use edit::{AccountInput, EditError, LineInput, ScheduleEnd, ScheduleInput, Target, TradeInput, TxnInput};
-pub use load::LoadError;
+pub use money::LoadError;
 
 use std::collections::HashMap;
 
@@ -595,11 +595,11 @@ impl Book {
     /// Opens and loads a `.mny` file.
     pub fn open(path: impl AsRef<std::path::Path>, password: Option<&str>) -> Result<Book, LoadError> {
         let db = mny_jet::Database::open(path, password)?;
-        load::load(&db)
+        money::open(&db)
     }
 
     pub fn from_database(db: &mny_jet::Database) -> Result<Book, LoadError> {
-        load::load(db)
+        money::open(db)
     }
 
     /// Re-sorts transactions and rebuilds lookup indexes; called after

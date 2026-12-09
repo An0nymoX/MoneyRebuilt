@@ -313,7 +313,7 @@ Checked with the real engine: a database created by Jet 4.0, rewritten by
 through every index by Jet, written into by Jet (inserts, updates,
 deletes), still enforces its unique index, compacts, and verifies clean.
 
-### Writing a Money file (`mny_model::mnysave`)
+### Writing a Money file (`mny_model::money::save`)
 * Money hands out ids from counters in `DHD.rgbNhdata` (pairs of
   object type, next id; 722 bytes in the sample, a 2-byte tail kept):
   `-4000` accounts, `-4005` categories, `-4021` payees, `-4028` securities,
