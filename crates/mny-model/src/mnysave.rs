@@ -22,6 +22,7 @@ use chrono::{Local, NaiveDate, Timelike};
 use mny_jet::{Database, Table, Value};
 
 use crate::load::{check_number, date, id, int, money, text};
+use crate::money::codes;
 use crate::*;
 
 #[derive(Debug, thiserror::Error)]
@@ -62,42 +63,6 @@ fn new_guid() -> [u8; 16] {
     g[7] = (g[7] & 0x0F) | 0x40; // version 4
     g[8] = (g[8] & 0x3F) | 0x80; // variant
     g
-}
-
-fn kind_code(k: AccountKind) -> i32 {
-    match k {
-        AccountKind::Bank => 0,
-        AccountKind::CreditCard => 1,
-        AccountKind::Cash => 2,
-        AccountKind::Asset => 3,
-        AccountKind::Liability => 4,
-        AccountKind::Investment => 5,
-        AccountKind::Loan => 6,
-        AccountKind::Other(n) => n,
-    }
-}
-
-fn action_code(a: InvestAction) -> i32 {
-    match a {
-        InvestAction::Buy => 1,
-        InvestAction::Sell => 2,
-        InvestAction::Dividend => 3,
-        InvestAction::Interest => 4,
-        InvestAction::ReturnOfCapital => 5,
-        InvestAction::ReinvestDividend => 6,
-        InvestAction::ReinvestInterest => 7,
-        InvestAction::RemoveShares => 8,
-        InvestAction::AddShares => 9,
-        InvestAction::Other(n) => n,
-    }
-}
-
-fn status_code(s: Status) -> i32 {
-    match s {
-        Status::Uncleared => 0,
-        Status::Cleared => 1,
-        Status::Reconciled => 2,
-    }
 }
 
 /// `szId`: a kind character and the number right-aligned on 12 characters.
@@ -554,7 +519,7 @@ fn write_accounts(t: &mut Tables, base: &Book, book: &Book) {
     for a in &book.accounts {
         let original = by_id.get(&a.id).map(|r| (*r).clone());
         let mut row = original.clone().unwrap_or_else(|| {
-            let code = kind_code(a.kind);
+            let code = codes::account_kind::encode(a.kind);
             ta.template(|r| ta.get(r, "at").as_i32() == Some(code))
         });
         if original.is_none() {
@@ -562,7 +527,7 @@ fn write_accounts(t: &mut Tables, base: &Book, book: &Book) {
             stamp_new(ta, &mut row);
         }
         put_text(ta, &mut row, "szFull", &a.name);
-        put_int(ta, &mut row, "at", kind_code(a.kind));
+        put_int(ta, &mut row, "at", codes::account_kind::encode(a.kind));
         put_money(ta, &mut row, "amtOpen", a.opening_balance);
         put_date(ta, &mut row, "dtOpen", a.opened);
         put_id(ta, &mut row, "hcrnc", a.currency.or(book.info.default_currency));
@@ -888,9 +853,9 @@ fn write_transactions(t: &mut Tables, base: &Book, book: &Book) -> Result<(), Mn
         if check_number(tt.get(&row, "szId").as_str().unwrap_or("")) != x.number.trim() {
             put(tt, &mut row, "szId", if x.number.trim().is_empty() { Value::Null } else { Value::Text(check_number_raw(&x.number)) });
         }
-        put_int(tt, &mut row, "cs", status_code(x.status));
+        put_int(tt, &mut row, "cs", codes::status::encode(x.status));
         put_id(tt, &mut row, "hsec", x.security);
-        put_int(tt, &mut row, "act", x.trade.map_or(-1, |tr| action_code(tr.action)));
+        put_int(tt, &mut row, "act", x.trade.map_or(-1, |tr| codes::invest_action::encode(tr.action)));
         if let Some(s) = scheduled {
             put_int(tt, &mut row, "frq", s.frequency.code);
             put_f64(tt, &mut row, "cFrqInst", s.frequency.count);
@@ -930,7 +895,7 @@ fn write_transactions(t: &mut Tables, base: &Book, book: &Book) -> Result<(), Mn
             put_id(tt, &mut row, "hcat", s.category);
             put_id(tt, &mut row, "hacctLink", s.transfer);
             put_text(tt, &mut row, "mMemo", &s.memo);
-            put_int(tt, &mut row, "cs", status_code(x.status));
+            put_int(tt, &mut row, "cs", codes::status::encode(x.status));
             if let Some(o) = &original {
                 touch(tt, o, &mut row);
             }
