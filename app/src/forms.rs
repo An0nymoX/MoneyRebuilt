@@ -5,6 +5,7 @@ use std::hash::Hash;
 
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{self, Align, Id, Key, Layout, Modifiers, PopupCloseBehavior, Response, RichText, SetOpenCommand, Ui};
+use mny_model::report::PeriodPreset;
 use mny_model::{Account, AccountId, AccountKind, Book, CategoryId, CategoryKind, Target};
 
 use crate::fmt::Fmt;
@@ -351,6 +352,19 @@ pub fn combo<R>(
 ) {
     let r = egui::ComboBox::from_id_salt(id_salt).selected_text(selected).width(width).truncate().show_ui(ui, body);
     let _ = r.response.accessible_name(name);
+}
+
+/// The label of a date preset, the same on every screen.
+pub fn preset_label(p: PeriodPreset) -> &'static str {
+    match p {
+        PeriodPreset::ThisMonth => crate::i18n::t("This month"),
+        PeriodPreset::LastMonth => crate::i18n::t("Last month"),
+        PeriodPreset::ThisYear => crate::i18n::t("This year"),
+        PeriodPreset::YearToDate => crate::i18n::t("Year to date"),
+        PeriodPreset::LastYear => crate::i18n::t("Last year"),
+        PeriodPreset::Last12Months => crate::i18n::t("Last 12 months"),
+        PeriodPreset::AllDates => crate::i18n::t("All dates"),
+    }
 }
 
 // ---- payee autocomplete ------------------------------------------------------
