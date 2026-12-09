@@ -308,7 +308,7 @@ fn investments_trades_and_prices() {
         price: 0.0,
         commission: Amount::ZERO,
         amount: Some(eur(12)),
-        category: b.category_by_path("Placements : Dividendes"),
+        category: b.category_from_path("Placements : Dividendes"),
         ..buy.clone()
     })
     .unwrap();
