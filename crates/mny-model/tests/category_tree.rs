@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::cat;
-use mny_model::{Book, CategoryKind};
+use common::{cat, d, eur as u};
+use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, LineInput, Rollup, Target, TxnInput, category_lines};
 
 /// A French book with a third level under "Alimentation : Courses".
 fn setup() -> (Book, i32) {
@@ -88,4 +88,50 @@ fn path_lookup_ignores_case_and_accents_and_takes_either_separator() {
     assert!(b.category_from_path("Sante : Medecin").is_some());
     assert_eq!(b.category_from_path("Alimentation : Inconnu"), None);
     assert_eq!(b.category_from_path(""), None);
+}
+
+#[test]
+fn an_uncategorised_line_counts_as_income_when_positive_and_expense_when_negative() {
+    let b = Book::new_empty(0x040C);
+    assert_eq!(b.line_kind(None, Amount::from_units(20)), CategoryKind::Income);
+    assert_eq!(b.line_kind(None, Amount::from_units(-20)), CategoryKind::Expense);
+    // A categorised line counts on its category's side, whatever its sign.
+    assert_eq!(b.line_kind(Some(cat(&b, "Alimentation")), Amount::from_units(5)), CategoryKind::Expense);
+}
+
+#[test]
+fn a_transfer_counts_as_neither_income_nor_expense() {
+    let mut b = Book::new_empty(0x040C);
+    let chk = b.add_account(&AccountInput::new("Compte courant", AccountKind::Bank)).unwrap();
+    let sav = b.add_account(&AccountInput::new("Livret A", AccountKind::Bank)).unwrap();
+    let mut t = TxnInput::new(chk, d(2026, 1, 5), u(-300));
+    t.target = Target::Transfer(sav);
+    let t = b.add_transaction(&t).unwrap();
+    assert!(category_lines(b.txn(t).unwrap()).is_empty());
+
+    let mut split = TxnInput::new(chk, d(2026, 1, 6), Amount::ZERO);
+    split.lines = vec![
+        LineInput { target: Target::Transfer(sav), amount: u(-50), memo: String::new() },
+        LineInput { target: Target::None, amount: u(-10), memo: String::new() },
+    ];
+    let split = b.add_transaction(&split).unwrap();
+    assert_eq!(category_lines(b.txn(split).unwrap()), vec![(None, u(-10))], "only the split's non-transfer line counts");
+}
+
+#[test]
+fn category_totals_roll_each_line_up_to_every_ancestor_below_the_root() {
+    let (mut b, bio) = setup();
+    let chk = b.add_account(&AccountInput::new("Compte courant", AccountKind::Bank)).unwrap();
+    let courses = cat(&b, "Alimentation : Courses");
+    let resto = cat(&b, "Alimentation : Restaurants");
+    for (target, amount) in [(bio, -30), (courses, -20), (resto, -45), (courses, 5)] {
+        let mut t = TxnInput::new(chk, d(2026, 1, 5), u(amount));
+        t.target = Target::Category(target);
+        b.add_transaction(&t).unwrap();
+    }
+    let totals = b.category_totals();
+    assert_eq!(totals[&bio], Rollup { total: u(-30), count: 1 });
+    assert_eq!(totals[&courses], Rollup { total: u(-45), count: 3 });
+    assert_eq!(totals[&cat(&b, "Alimentation")], Rollup { total: u(-90), count: 4 });
+    assert!(!totals.contains_key(&b.category_root(CategoryKind::Expense).unwrap()), "roots are not totalled");
 }

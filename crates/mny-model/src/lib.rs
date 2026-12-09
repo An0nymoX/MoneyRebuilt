@@ -26,6 +26,7 @@ pub mod search;
 pub mod store;
 
 pub use amount::Amount;
+pub use category_tree::{Rollup, category_lines};
 pub use chrono::NaiveDate;
 pub use edit::{AccountInput, EditError, LineInput, ScheduleEnd, ScheduleInput, Target, TradeInput, TxnInput};
 pub use load::LoadError;
