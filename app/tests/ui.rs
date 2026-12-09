@@ -97,7 +97,7 @@ fn book<'h>(h: &'h Harness<'_, MoneyApp>) -> &'h Book {
 }
 
 fn cat(b: &Book, path: &str) -> i32 {
-    b.categories.iter().find(|c| b.category_path(c.id) == path).unwrap_or_else(|| panic!("category {path}")).id
+    b.category_from_path(path).unwrap_or_else(|| panic!("category {path}"))
 }
 
 #[test]

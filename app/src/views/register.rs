@@ -3,10 +3,11 @@
 
 use std::collections::HashSet;
 
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use eframe::egui::{self, Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 use mny_model::performance::open_positions;
+use mny_model::report::PeriodPreset;
 use mny_model::{AccountId, AccountKind, Amount, InvestAction, SecurityId, Status, Transaction, TxnId};
 
 use crate::app::{Action, Doc, Outcome};
@@ -15,41 +16,12 @@ use crate::theme::pal;
 use crate::views::txn_form::{self, FormAction, TxnForm};
 use crate::widgets::{self, card, money_rich, section_title, weak};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum RangePreset {
-    #[default]
-    All,
-    Last12,
-    ThisYear,
-    LastYear,
-}
+/// The date presets the register offers.
+const RANGES: [PeriodPreset; 4] = [PeriodPreset::AllDates, PeriodPreset::Last12Months, PeriodPreset::ThisYear, PeriodPreset::LastYear];
 
-impl RangePreset {
-    const ALL: [RangePreset; 4] = [Self::All, Self::Last12, Self::ThisYear, Self::LastYear];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::All => crate::i18n::t("All dates"),
-            Self::Last12 => crate::i18n::t("Last 12 months"),
-            Self::ThisYear => crate::i18n::t("This year"),
-            Self::LastYear => crate::i18n::t("Last year"),
-        }
-    }
-
-    fn contains(self, d: NaiveDate, as_of: NaiveDate) -> bool {
-        match self {
-            Self::All => true,
-            Self::Last12 => d > mny_model::report::add_months(as_of, -12) && d <= as_of,
-            Self::ThisYear => d.year() == as_of.year(),
-            Self::LastYear => d.year() == as_of.year() - 1,
-        }
-    }
-}
-
-#[derive(Default)]
 pub struct RegisterState {
     filter: String,
-    range: RangePreset,
+    range: PeriodPreset,
     selected: Option<TxnId>,
     cache: Option<Cache>,
     scrolled_for: Option<AccountId>,
@@ -61,12 +33,30 @@ pub struct RegisterState {
     import: Option<crate::views::import::ImportDialog>,
 }
 
+impl Default for RegisterState {
+    fn default() -> Self {
+        RegisterState {
+            filter: String::new(),
+            range: PeriodPreset::AllDates,
+            selected: None,
+            cache: None,
+            scrolled_for: None,
+            form: None,
+            form_h: 0.0,
+            scroll_to: None,
+            reconcile: None,
+            trade: None,
+            import: None,
+        }
+    }
+}
+
 impl RegisterState {
     /// Shows transaction `id` of `acct`: filters cleared, scrolled to and
     /// selected (in the form when the file is editable).
     pub fn reveal(&mut self, doc: &Doc, acct: AccountId, id: TxnId) {
         self.filter.clear();
-        self.range = RangePreset::All;
+        self.range = PeriodPreset::AllDates;
         self.reconcile = None;
         self.trade = None;
         self.scrolled_for = Some(acct);
@@ -85,7 +75,7 @@ impl RegisterState {
 }
 
 struct Cache {
-    key: (AccountId, String, RangePreset, u64),
+    key: (AccountId, String, PeriodPreset, u64),
     /// (index into book.transactions, running balance after it)
     rows: Vec<(usize, Amount)>,
     total: usize,
@@ -157,9 +147,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         if !st.filter.is_empty() && ui.small_button("✕").clicked() {
             st.filter.clear();
         }
-        forms::combo(ui, "reg_range", crate::i18n::t("Date range"), st.range.label(), 140.0, |ui| {
-            for r in RangePreset::ALL {
-                ui.selectable_value(&mut st.range, r, r.label());
+        forms::combo(ui, "reg_range", crate::i18n::t("Date range"), forms::preset_label(st.range), 140.0, |ui| {
+            for r in RANGES {
+                ui.selectable_value(&mut st.range, r, forms::preset_label(r));
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -190,11 +180,12 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     if st.cache.as_ref().is_none_or(|c| c.key != key) {
         let all = book.register(acct_id);
         let total = all.len();
+        let range = st.range.period(doc.as_of, book);
         let rows = all
             .into_iter()
             .filter(|(i, _)| {
                 let t = &book.transactions[*i];
-                st.range.contains(t.date, doc.as_of) && matches(doc, t, &needle)
+                range.contains(t.date) && matches(doc, t, &needle)
             })
             .collect();
         st.cache = Some(Cache { key, rows, total });
@@ -1027,7 +1018,7 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                         let act = ui.add(egui::Label::new(label).sense(Sense::click()));
                         ui.label(t.security.and_then(|s| book.security(s)).map_or("", |s| s.name.as_str()));
                         ui.label(qty.filter(|q| *q != 0.0).map(trim_qty).unwrap_or_default());
-                        ui.label(px.filter(|x| *x != 0.0).map(|x| fmt.amount(Amount((x * 10_000.0).round() as i64))).unwrap_or_default());
+                        ui.label(px.filter(|x| *x != 0.0).map(|x| fmt.amount(Amount::of_shares(1.0, x))).unwrap_or_default());
                         // The action names the direction; show the cash amount unsigned.
                         ui.label(fmt.money(t.amount.abs(), sym));
                         ui.label(weak(ui, &t.memo));
