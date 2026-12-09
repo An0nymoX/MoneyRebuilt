@@ -1,18 +1,11 @@
 //! Category reports and their detail: the lines behind each total.
 
+mod common;
+
 use chrono::Datelike;
+use common::{SAMPLE, d, eur as u};
 use mny_model::report::{AccountFilter, Period, by_category, category_detail};
 use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, LineInput, NaiveDate, Target, TxnInput};
-
-const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-
-fn u(n: i64) -> Amount {
-    Amount::from_units(n)
-}
 
 #[test]
 fn detail_lists_the_lines_of_a_total() {
@@ -76,9 +69,12 @@ fn detail_lists_the_lines_of_a_total() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn details_add_up_to_the_totals_on_money_files() {
-    let files = [SAMPLE.to_string(), concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/big.mny").to_string()];
-    for path in files.iter().filter(|p| std::path::Path::new(p).exists()) {
+    // The large fixture, too, when it was generated (from the sample).
+    let big = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/big.mny");
+    let files = [SAMPLE, big];
+    for path in files.iter().filter(|p| *p == &SAMPLE || std::path::Path::new(p).exists()) {
         let db = mny_jet::Database::open(path, None).unwrap();
         let book = Book::from_database(&db).unwrap();
         let (start, end) = book.date_range().unwrap();

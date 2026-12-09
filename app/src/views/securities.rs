@@ -3,6 +3,7 @@
 use chrono::NaiveDate;
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 use egui_plot::{Line, Plot, PlotPoints};
+use mny_model::performance::open_positions;
 use mny_model::{AccountKind, Amount, SecurityId};
 
 use crate::app::{Action, Doc, Outcome};
@@ -52,7 +53,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut SecuritiesState) -> Option<Acti
         // Total quantity held per security, across investment accounts.
         let mut held: std::collections::HashMap<SecurityId, f64> = Default::default();
         for a in book.accounts().iter().filter(|a| a.kind == AccountKind::Investment) {
-            for h in book.holdings(a.id) {
+            for h in open_positions(book, a.id, doc.as_of) {
                 *held.entry(h.security).or_default() += h.quantity;
             }
         }
@@ -95,14 +96,14 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut SecuritiesState) -> Option<Acti
                         ui.label(if q.abs() > 1e-9 { trim_qty(q) } else { String::new() });
                         let last = book.latest_price(s.id);
                         match last {
-                            Some((d, px)) => ui.label(crate::trf!("{}  ({})", fmt.amount(Amount((px * 10_000.0).round() as i64)), fmt.date(d))),
+                            Some((d, px)) => ui.label(crate::trf!("{}  ({})", fmt.amount(Amount::of_shares(1.0, px)), fmt.date(d))),
                             None => ui.label(weak(ui, "—")),
                         };
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if let Some((_, px)) = last
                                 && q.abs() > 1e-9
                             {
-                                ui.label(money_rich(p, fmt, Amount((q * px * 10_000.0).round() as i64), sym));
+                                ui.label(money_rich(p, fmt, Amount::of_shares(q, px), sym));
                             }
                         });
                         if editable {
@@ -156,7 +157,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut SecuritiesState) -> Option<Acti
                     egui::Grid::new("sec_prices").num_columns(2).striped(true).spacing([30.0, 3.0]).show(ui, |ui| {
                         for (d, px) in hist.iter().rev().take(24) {
                             ui.label(fmt.date(*d));
-                            ui.label(fmt.amount(Amount((px * 10_000.0).round() as i64)));
+                            ui.label(fmt.amount(Amount::of_shares(1.0, *px)));
                             ui.end_row();
                         }
                     });

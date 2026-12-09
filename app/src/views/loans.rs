@@ -13,16 +13,8 @@ use crate::theme::pal;
 use crate::views::{Nav, header, weak_text};
 use crate::widgets::{card, money_rich, section_title, stat_tile, weak};
 
-/// Payment frequencies offered for a loan: (label, code, multiplier).
-const FREQUENCIES: [(&str, i32, f64); 6] =
-    [("Monthly", 3, 1.0), ("Quarterly", 4, 1.0), ("Every 6 months", 3, 6.0), ("Yearly", 5, 1.0), ("Weekly", 2, 1.0), ("Every 2 weeks", 2, 2.0)];
-
-fn frequency_label(f: Frequency) -> String {
-    FREQUENCIES
-        .iter()
-        .find(|(_, c, n)| *c == f.code && (*n - f.count).abs() < 1e-9)
-        .map_or_else(|| crate::trf!("every {} × {}", f.count, f.label()), |(l, _, _)| crate::i18n::t(l).to_string())
-}
+/// Payment frequencies offered for a loan: (code, multiplier).
+const FREQUENCIES: [(i32, f64); 6] = [(3, 1.0), (4, 1.0), (3, 6.0), (5, 1.0), (2, 1.0), (2, 2.0)];
 
 #[derive(Default)]
 pub struct LoanState {
@@ -191,7 +183,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct: AccountId, st: &mut LoanState) -> 
                 &mut c[1],
                 crate::i18n::t("Installment"),
                 money_rich(p, fmt, t.payment, sym),
-                Some(weak_text(p, frequency_label(t.frequency).to_lowercase())),
+                Some(weak_text(p, forms::frequency_label(t.frequency).to_lowercase())),
             );
             let left = status.remaining.len();
             let payoff = status.payoff().map_or_else(|| "—".to_string(), |d| fmt.date(d));
@@ -329,16 +321,16 @@ pub fn dialog(ctx: &egui::Context, doc: &mut Doc, slot: &mut Option<LoanDialog>)
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut d.payments).desired_width(60.0)).accessible_name(crate::i18n::t("Number of payments"));
                     if d.editing.is_none() {
-                        forms::combo(ui, "loan_freq", crate::i18n::t("Frequency"), frequency_label(d.frequency), 160.0, |ui| {
-                            for (label, code, count) in FREQUENCIES {
+                        forms::combo(ui, "loan_freq", crate::i18n::t("Frequency"), forms::frequency_label(d.frequency), 160.0, |ui| {
+                            for (code, count) in FREQUENCIES {
                                 let f = Frequency { code, count };
-                                if ui.selectable_label(d.frequency == f, crate::i18n::t(label)).clicked() {
+                                if ui.selectable_label(d.frequency == f, forms::frequency_label(f)).clicked() {
                                     d.frequency = f;
                                 }
                             }
                         });
                     } else {
-                        ui.label(frequency_label(d.frequency).to_lowercase());
+                        ui.label(forms::frequency_label(d.frequency).to_lowercase());
                     }
                 });
                 ui.end_row();
@@ -353,7 +345,7 @@ pub fn dialog(ctx: &egui::Context, doc: &mut Doc, slot: &mut Option<LoanDialog>)
                     let from = d.pay_from.and_then(|a| book.account(a)).map_or(crate::i18n::t("Payments entered by hand"), |a| a.name.as_str());
                     forms::combo(ui, "loan_from", crate::i18n::t("Paid from"), from, 260.0, |ui| {
                         ui.selectable_value(&mut d.pay_from, None, crate::i18n::t("Payments entered by hand"));
-                        for a in forms::transfer_accounts(book, 0) {
+                        for a in book.transfer_accounts() {
                             ui.selectable_value(&mut d.pay_from, Some(a.id), &a.name);
                         }
                     });
@@ -380,7 +372,8 @@ pub fn dialog(ctx: &egui::Context, doc: &mut Doc, slot: &mut Option<LoanDialog>)
                 egui::Frame::new().fill(p.accent.gamma_multiply(0.08)).corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
                     ui.set_min_width(ui.available_width() - 20.0);
                     ui.label(
-                        RichText::new(crate::trf!("Payment: {} {}", fmt.money(t.payment, sym), frequency_label(t.frequency).to_lowercase())).strong(),
+                        RichText::new(crate::trf!("Payment: {} {}", fmt.money(t.payment, sym), forms::frequency_label(t.frequency).to_lowercase()))
+                            .strong(),
                     );
                     ui.label(weak(
                         ui,

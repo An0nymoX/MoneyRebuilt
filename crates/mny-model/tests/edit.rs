@@ -1,19 +1,16 @@
 //! Editing operations: invariants of transfers, splits, schedules, budgets,
 //! categories, payees, investments, and the native file format.
 
+mod common;
+
+use common::{cat, d, eur};
 use mny_model::edit::EditError;
+use mny_model::performance::open_positions;
 use mny_model::report::{AccountFilter, Period, budget_report};
 use mny_model::{
-    AccountInput, AccountKind, Amount, Book, Frequency, InvestAction, LineInput, NaiveDate, ScheduleEnd, ScheduleInput, Status, Target, TradeInput,
-    TxnInput, store,
+    AccountInput, AccountKind, Amount, Book, Frequency, InvestAction, LineInput, ScheduleEnd, ScheduleInput, Status, Target, TradeInput, TxnInput,
+    store,
 };
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-fn eur(x: i64) -> Amount {
-    Amount::from_units(x)
-}
 
 /// A French book with a checking account (1 000 €) and savings (500 €).
 fn setup() -> (Book, i32, i32) {
@@ -25,10 +22,6 @@ fn setup() -> (Book, i32, i32) {
     s.opening_balance = eur(500);
     let savings = b.add_account(&s).unwrap();
     (b, checking, savings)
-}
-
-fn cat(b: &Book, path: &str) -> i32 {
-    b.category_from_path(path).unwrap_or_else(|| panic!("category {path}"))
 }
 
 #[test]
@@ -303,7 +296,7 @@ fn investments_trades_and_prices() {
     let id = b.add_trade(&buy).unwrap();
     assert_eq!(b.balance(cash), eur(248));
     b.set_price(sec, d(2026, 2, 1), 160.0).unwrap();
-    assert_eq!(b.account_value(pea), eur(800 + 248));
+    assert_eq!(b.account_value(pea, d(2026, 2, 1)), eur(800 + 248));
     // Edit the trade: 4 shares instead of 5.
     let mut edit = b.trade_input(id).unwrap();
     edit.quantity = 4.0;
@@ -321,10 +314,10 @@ fn investments_trades_and_prices() {
     })
     .unwrap();
     assert_eq!(b.balance(cash), eur(410));
-    assert!((b.holdings(pea)[0].quantity - 4.0).abs() < 1e-9);
+    assert!((open_positions(&b, pea, d(2026, 2, 1))[0].quantity - 4.0).abs() < 1e-9);
     // Sell everything.
     b.add_trade(&TradeInput { action: InvestAction::Sell, quantity: 4.0, price: 170.0, ..buy.clone() }).unwrap();
-    assert!(b.holdings(pea).is_empty());
+    assert!(open_positions(&b, pea, d(2026, 2, 1)).is_empty());
     assert_eq!(b.balance(cash), eur(410 + 680 - 2));
     // Deleting a trade from the cash side removes both legs.
     b.delete_transaction(b.txn(id).unwrap().peer.unwrap()).unwrap();
@@ -360,4 +353,54 @@ fn native_file_round_trip_plain_and_encrypted() {
     let id = again.add_transaction(&TxnInput::new(chk, d(2026, 2, 1), eur(-1))).unwrap();
     assert!(b.transactions.iter().all(|t| t.id != id));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A bank account, a closed account, an investment account with its cash
+/// account, and a credit card: (book, bank, closed, investment, cash, card).
+fn transfer_book() -> (Book, i32, i32, i32, i32, i32) {
+    let mut b = Book::new_empty(0x040C);
+    let bank = b.add_account(&AccountInput::new("Compte courant", AccountKind::Bank)).unwrap();
+    let closed = b.add_account(&AccountInput::new("Ancien livret", AccountKind::Bank)).unwrap();
+    b.set_account_closed(closed, true).unwrap();
+    let inv = b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
+    let cash = b.investment_cash(inv).unwrap();
+    let card = b.add_account(&AccountInput::new("Visa", AccountKind::CreditCard)).unwrap();
+    (b, bank, closed, inv, cash, card)
+}
+
+#[test]
+fn transfer_targets_are_open_money_accounts_other_than_the_source() {
+    let (b, bank, closed, inv, cash, card) = transfer_book();
+    let ids = |from| b.transfer_targets(from).iter().map(|a| a.id).collect::<Vec<_>>();
+    // Banking accounts first, by name, then credit cards.
+    assert_eq!(ids(bank), vec![cash, card]);
+    assert_eq!(ids(cash), vec![bank, card]);
+    assert_eq!(ids(card), vec![bank, cash]);
+    // An investment account is reached through its cash account; a closed one never.
+    assert_eq!(ids(inv), vec![bank, cash, card]);
+    assert_eq!(ids(closed), vec![bank, cash, card]);
+}
+
+#[test]
+fn a_transfer_to_the_same_account_or_an_investment_account_is_refused() {
+    let (mut b, bank, _, inv, _, _) = transfer_book();
+    let mut t = TxnInput::new(bank, d(2026, 1, 5), eur(-10));
+    t.target = Target::Transfer(bank);
+    assert!(matches!(b.add_transaction(&t), Err(EditError::Invalid(_))));
+    t.target = Target::Transfer(inv);
+    assert!(matches!(b.add_transaction(&t), Err(EditError::Invalid(_))));
+    assert!(b.transactions.is_empty());
+}
+
+#[test]
+fn frequency_labels_name_the_unit_and_the_multiplier() {
+    let label = |code, count| Frequency { code, count }.label();
+    assert_eq!(label(0, 1.0), "Once");
+    assert_eq!(label(2, 1.0), "Weekly");
+    assert_eq!(label(2, 2.0), "Every 2 weeks");
+    assert_eq!(label(3, 1.0), "Monthly");
+    assert_eq!(label(3, 6.0), "Every 6 months");
+    assert_eq!(label(4, 1.0), "Quarterly");
+    assert_eq!(label(5, 2.0), "Every 2 years");
+    assert_eq!(label(2, 3.0), "Every 3 × weekly");
 }

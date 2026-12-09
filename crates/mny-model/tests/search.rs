@@ -1,15 +1,10 @@
 //! Finding transactions across accounts and changing many at once.
 
+mod common;
+
+use common::{cents, d};
 use mny_model::search::{Bulk, Kind, Query, find};
 use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, LineInput, NaiveDate, Status, Target, TxnId, TxnInput};
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-
-fn cents(c: i64) -> Amount {
-    Amount(c * Amount::SCALE / 100)
-}
 
 struct Fx {
     b: Book,

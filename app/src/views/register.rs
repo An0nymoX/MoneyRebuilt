@@ -3,9 +3,11 @@
 
 use std::collections::HashSet;
 
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use eframe::egui::{self, Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
+use mny_model::performance::open_positions;
+use mny_model::report::PeriodPreset;
 use mny_model::{AccountId, AccountKind, Amount, InvestAction, SecurityId, Status, Transaction, TxnId};
 
 use crate::app::{Action, Doc, Outcome};
@@ -14,41 +16,12 @@ use crate::theme::pal;
 use crate::views::txn_form::{self, FormAction, TxnForm};
 use crate::widgets::{self, card, money_rich, section_title, weak};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum RangePreset {
-    #[default]
-    All,
-    Last12,
-    ThisYear,
-    LastYear,
-}
+/// The date presets the register offers.
+const RANGES: [PeriodPreset; 4] = [PeriodPreset::AllDates, PeriodPreset::Last12Months, PeriodPreset::ThisYear, PeriodPreset::LastYear];
 
-impl RangePreset {
-    const ALL: [RangePreset; 4] = [Self::All, Self::Last12, Self::ThisYear, Self::LastYear];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::All => crate::i18n::t("All dates"),
-            Self::Last12 => crate::i18n::t("Last 12 months"),
-            Self::ThisYear => crate::i18n::t("This year"),
-            Self::LastYear => crate::i18n::t("Last year"),
-        }
-    }
-
-    fn contains(self, d: NaiveDate, as_of: NaiveDate) -> bool {
-        match self {
-            Self::All => true,
-            Self::Last12 => d > mny_model::report::add_months(as_of, -12) && d <= as_of,
-            Self::ThisYear => d.year() == as_of.year(),
-            Self::LastYear => d.year() == as_of.year() - 1,
-        }
-    }
-}
-
-#[derive(Default)]
 pub struct RegisterState {
     filter: String,
-    range: RangePreset,
+    range: PeriodPreset,
     selected: Option<TxnId>,
     cache: Option<Cache>,
     scrolled_for: Option<AccountId>,
@@ -60,12 +33,30 @@ pub struct RegisterState {
     import: Option<crate::views::import::ImportDialog>,
 }
 
+impl Default for RegisterState {
+    fn default() -> Self {
+        RegisterState {
+            filter: String::new(),
+            range: PeriodPreset::AllDates,
+            selected: None,
+            cache: None,
+            scrolled_for: None,
+            form: None,
+            form_h: 0.0,
+            scroll_to: None,
+            reconcile: None,
+            trade: None,
+            import: None,
+        }
+    }
+}
+
 impl RegisterState {
     /// Shows transaction `id` of `acct`: filters cleared, scrolled to and
     /// selected (in the form when the file is editable).
     pub fn reveal(&mut self, doc: &Doc, acct: AccountId, id: TxnId) {
         self.filter.clear();
-        self.range = RangePreset::All;
+        self.range = PeriodPreset::AllDates;
         self.reconcile = None;
         self.trade = None;
         self.scrolled_for = Some(acct);
@@ -84,7 +75,7 @@ impl RegisterState {
 }
 
 struct Cache {
-    key: (AccountId, String, RangePreset, u64),
+    key: (AccountId, String, PeriodPreset, u64),
     /// (index into book.transactions, running balance after it)
     rows: Vec<(usize, Amount)>,
     total: usize,
@@ -156,9 +147,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         if !st.filter.is_empty() && ui.small_button("✕").clicked() {
             st.filter.clear();
         }
-        forms::combo(ui, "reg_range", crate::i18n::t("Date range"), st.range.label(), 140.0, |ui| {
-            for r in RangePreset::ALL {
-                ui.selectable_value(&mut st.range, r, r.label());
+        forms::combo(ui, "reg_range", crate::i18n::t("Date range"), forms::preset_label(st.range), 140.0, |ui| {
+            for r in RANGES {
+                ui.selectable_value(&mut st.range, r, forms::preset_label(r));
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -189,11 +180,12 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     if st.cache.as_ref().is_none_or(|c| c.key != key) {
         let all = book.register(acct_id);
         let total = all.len();
+        let range = st.range.period(doc.as_of, book);
         let rows = all
             .into_iter()
             .filter(|(i, _)| {
                 let t = &book.transactions()[*i];
-                st.range.contains(t.date, doc.as_of) && matches(doc, t, &needle)
+                range.contains(t.date) && matches(doc, t, &needle)
             })
             .collect();
         st.cache = Some(Cache { key, rows, total });
@@ -476,7 +468,7 @@ fn header(ui: &mut Ui, doc: &Doc, acct: &mny_model::Account) -> bool {
         });
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             ui.vertical(|ui| {
-                let value = book.account_value(acct_id);
+                let value = book.account_value(acct_id, doc.as_of);
                 ui.with_layout(Layout::top_down(Align::Max), |ui| {
                     if acct.is_watch_list() {
                         ui.label(weak(ui, crate::i18n::t("Securities followed, no money held")).size(12.0));
@@ -923,7 +915,7 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.label(weak(ui, crate::i18n::t("Securities")).size(12.0));
-                            ui.label(money_rich(p, fmt, book.securities_value(acct_id), sym).size(18.0).strong());
+                            ui.label(money_rich(p, fmt, book.securities_value(acct_id, doc.as_of), sym).size(18.0).strong());
                         });
                         ui.add_space(40.0);
                         ui.vertical(|ui| {
@@ -942,7 +934,7 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
             card(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 section_title(ui, crate::i18n::t("Holdings"));
-                let holdings = book.holdings(acct_id);
+                let holdings = open_positions(book, acct_id, doc.as_of);
                 if holdings.is_empty() {
                     ui.label(weak(ui, crate::i18n::t("No open positions.")));
                     return;
@@ -953,7 +945,7 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                         crate::i18n::t("Quantity"),
                         crate::i18n::t("Last price"),
                         crate::i18n::t("Market value"),
-                        crate::i18n::t("Net cost"),
+                        crate::i18n::t("Cost"),
                         crate::i18n::t("Gain / loss"),
                     ] {
                         ui.label(weak(ui, h).size(12.0).strong());
@@ -963,8 +955,8 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                         let name = book.security(h.security).map_or("?".to_string(), |s| s.name.clone());
                         ui.label(RichText::new(name).strong());
                         ui.label(trim_qty(h.quantity));
-                        match h.last_price {
-                            Some((d, px)) => ui.label(crate::trf!("{}  ({})", fmt.amount(Amount((px * 10_000.0).round() as i64)), fmt.date(d))),
+                        match h.price {
+                            Some((d, px)) => ui.label(crate::trf!("{}  ({})", fmt.amount(Amount::of_shares(1.0, px)), fmt.date(d))),
                             None => ui.label(weak(ui, "—")),
                         };
                         let mv = h.market_value();
@@ -972,11 +964,12 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                             Some(v) => ui.label(money_rich(p, fmt, v, sym).strong()),
                             None => ui.label(weak(ui, crate::i18n::t("no price"))),
                         };
-                        ui.label(fmt.money(h.cost, sym));
+                        let cost = h.cost();
+                        ui.label(fmt.money(cost, sym));
                         match mv {
                             Some(v) => {
-                                let gain = v - h.cost;
-                                let pct = if h.cost.is_zero() { 0.0 } else { gain.to_f64() / h.cost.to_f64() * 100.0 };
+                                let gain = v - cost;
+                                let pct = if cost.is_zero() { 0.0 } else { gain.to_f64() / cost.to_f64() * 100.0 };
                                 ui.label(RichText::new(crate::trf!("{}  ({pct:+.1} %)", fmt.money(gain, sym))).color(widgets::signed_color(p, gain)))
                             }
                             None => ui.label(""),
@@ -1025,7 +1018,7 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                         let act = ui.add(egui::Label::new(label).sense(Sense::click()));
                         ui.label(t.security.and_then(|s| book.security(s)).map_or("", |s| s.name.as_str()));
                         ui.label(qty.filter(|q| *q != 0.0).map(trim_qty).unwrap_or_default());
-                        ui.label(px.filter(|x| *x != 0.0).map(|x| fmt.amount(Amount((x * 10_000.0).round() as i64))).unwrap_or_default());
+                        ui.label(px.filter(|x| *x != 0.0).map(|x| fmt.amount(Amount::of_shares(1.0, x))).unwrap_or_default());
                         // The action names the direction; show the cash amount unsigned.
                         ui.label(fmt.money(t.amount.abs(), sym));
                         ui.label(weak(ui, &t.memo));
@@ -1112,7 +1105,7 @@ fn trade_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut RegisterState) -> O
                     }
                     let q = parse_number(&f.quantity).unwrap_or(0.0);
                     let px = parse_number(&f.price).unwrap_or(0.0);
-                    let gross = Amount((q * px * 10_000.0).round() as i64);
+                    let gross = Amount::of_shares(q, px);
                     let com = Amount::parse(&f.commission).unwrap_or_default();
                     let total = match f.action {
                         InvestAction::Buy => gross + com,

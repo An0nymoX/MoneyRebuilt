@@ -46,22 +46,7 @@ struct Naming {
     copy: bool,
 }
 
-const FREQUENCIES: [(&str, i32, f64); 7] = [
-    ("weekly", 2, 1.0),
-    ("every 2 weeks", 2, 2.0),
-    ("monthly", 3, 1.0),
-    ("every 2 months", 3, 2.0),
-    ("quarterly", 4, 1.0),
-    ("every 6 months", 3, 6.0),
-    ("yearly", 5, 1.0),
-];
-
-fn frequency_label(f: Frequency) -> String {
-    FREQUENCIES
-        .iter()
-        .find(|(_, c, n)| *c == f.code && (*n - f.count).abs() < 1e-9)
-        .map_or_else(|| crate::i18n::t(f.label()).to_string(), |(l, _, _)| crate::i18n::t(l).to_string())
-}
+const FREQUENCIES: [(i32, f64); 7] = [(2, 1.0), (2, 2.0), (3, 1.0), (3, 2.0), (4, 1.0), (3, 6.0), (5, 1.0)];
 
 fn budget_label(doc: &Doc, b: &Budget) -> String {
     let name = if b.name.is_empty() { crate::trf!("Budget {}", b.id) } else { b.name.clone() };
@@ -378,10 +363,10 @@ fn plan_editor(ui: &mut Ui, doc: &Doc, budget: &Budget, st: &mut BudgetState, cm
                             }
                         }
                     }
-                    forms::combo(ui, ("plan_freq", *cat), &crate::trf!("Frequency for {path}"), frequency_label(*freq), 130.0, |ui| {
-                        for (label, code, count) in FREQUENCIES {
+                    forms::combo(ui, ("plan_freq", *cat), &crate::trf!("Frequency for {path}"), forms::frequency_label(*freq), 130.0, |ui| {
+                        for (code, count) in FREQUENCIES {
                             let f = Frequency { code, count };
-                            if ui.selectable_label(*freq == f, crate::i18n::t(label)).clicked() && *freq != f {
+                            if ui.selectable_label(*freq == f, forms::frequency_label(f)).clicked() && *freq != f {
                                 let a = Amount::parse(st.buffers.get(cat).map_or("", |s| s.as_str())).map_or(*amount, |a| a.abs());
                                 cmds.push(Cmd::SetItem(*cat, a, f));
                             }

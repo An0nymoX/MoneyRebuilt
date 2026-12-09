@@ -34,12 +34,13 @@ fn main() {
         r.remaining_budgeted()
     );
     println!("unbudgeted: spending {} income {}", r.unbudgeted_expense, r.unbudgeted_income);
+    let day = book.date_range().map_or(mny_model::NaiveDate::MAX, |r| mny_model::performance::valuation_day(&book, r.1));
     let nw: mny_model::Amount =
-        book.top_level_accounts().iter().filter(|a| !a.is_watch_list()).filter_map(|a| book.account_value_default(a.id)).sum();
+        book.top_level_accounts().iter().filter(|a| !a.is_watch_list()).filter_map(|a| book.account_value_default(a.id, day)).sum();
     println!("net worth (top-level): {nw}");
     for a in book.top_level_accounts() {
         if a.kind == mny_model::AccountKind::Investment {
-            println!("  investment {:<32} value {} (cash account {:?})", a.name, book.account_value(a.id), book.investment_cash(a.id));
+            println!("  investment {:<32} value {} (cash account {:?})", a.name, book.account_value(a.id, day), book.investment_cash(a.id));
         }
     }
 }

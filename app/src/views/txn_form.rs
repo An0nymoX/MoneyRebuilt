@@ -158,9 +158,6 @@ impl TxnForm {
                 if self.from == 0 || self.to == 0 {
                     return Err(crate::i18n::t("Choose both accounts of the transfer.").into());
                 }
-                if self.from == self.to {
-                    return Err(crate::i18n::t("A transfer needs two different accounts.").into());
-                }
                 let amt = parse(&self.amount, crate::i18n::t("the amount"))?;
                 let received =
                     if self.received.trim().is_empty() { None } else { Some(parse(&self.received, crate::i18n::t("the amount received"))?) };
@@ -269,7 +266,7 @@ pub fn show(ui: &mut Ui, book: &Book, fmt: &Fmt, f: &mut TxnForm, register: Acco
                         f.from = f.account;
                     }
                     if f.to == f.from || f.to == 0 {
-                        f.to = forms::transfer_accounts(book, f.from).first().map_or(0, |a| a.id);
+                        f.to = book.transfer_targets(f.from).first().map_or(0, |a| a.id);
                     }
                 }
                 f.kind = k;
@@ -302,7 +299,7 @@ pub fn show(ui: &mut Ui, book: &Book, fmt: &Fmt, f: &mut TxnForm, register: Acco
         if show_account {
             ui.vertical(|ui| {
                 caption(ui, crate::i18n::t("Account"));
-                let accounts: Vec<_> = book.accounts().iter().filter(|a| !a.closed && a.kind != mny_model::AccountKind::Investment).collect();
+                let accounts = book.transfer_accounts();
                 let mut acct = f.account;
                 if forms::account_combo(ui, (id, "acct"), crate::i18n::t("Account"), book, &mut acct, &accounts, 150.0) {
                     if f.from == f.account {
@@ -363,15 +360,14 @@ pub fn show(ui: &mut Ui, book: &Book, fmt: &Fmt, f: &mut TxnForm, register: Acco
         let left_w = ((w - status_w) * 0.45).max(220.0);
         match f.kind {
             Kind::Transfer => {
-                let accts: Vec<_> = book.accounts().iter().filter(|a| !a.closed && a.kind != mny_model::AccountKind::Investment).collect();
                 let half = (left_w - gap) / 2.0 - 4.0;
                 ui.vertical(|ui| {
                     caption(ui, crate::i18n::t("From"));
-                    forms::account_combo(ui, (id, "from"), crate::i18n::t("From"), book, &mut f.from, &accts, half);
+                    forms::account_combo(ui, (id, "from"), crate::i18n::t("From"), book, &mut f.from, &book.transfer_accounts(), half);
                 });
                 ui.vertical(|ui| {
                     caption(ui, crate::i18n::t("To"));
-                    forms::account_combo(ui, (id, "to"), crate::i18n::t("To"), book, &mut f.to, &accts, half);
+                    forms::account_combo(ui, (id, "to"), crate::i18n::t("To"), book, &mut f.to, &book.transfer_targets(f.from), half);
                 });
             }
             _ => {

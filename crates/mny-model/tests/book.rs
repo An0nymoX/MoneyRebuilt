@@ -1,13 +1,9 @@
 //! Book's read accessors and named queries, driven from an empty book.
 
-use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, NaiveDate, ScheduleEnd, ScheduleInput, TxnInput};
+mod common;
 
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-fn eur(x: i64) -> Amount {
-    Amount::from_units(x)
-}
+use common::{d, eur};
+use mny_model::{AccountInput, AccountKind, Book, Frequency, ScheduleEnd, ScheduleInput, TxnInput};
 
 /// A French book with one checking account.
 fn setup() -> (Book, i32) {
