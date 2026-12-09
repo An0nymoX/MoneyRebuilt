@@ -302,7 +302,7 @@ pub fn show(ui: &mut Ui, book: &Book, fmt: &Fmt, f: &mut TxnForm, register: Acco
         if show_account {
             ui.vertical(|ui| {
                 caption(ui, crate::i18n::t("Account"));
-                let accounts: Vec<_> = book.accounts.iter().filter(|a| !a.closed && a.kind != mny_model::AccountKind::Investment).collect();
+                let accounts: Vec<_> = book.accounts().iter().filter(|a| !a.closed && a.kind != mny_model::AccountKind::Investment).collect();
                 let mut acct = f.account;
                 if forms::account_combo(ui, (id, "acct"), crate::i18n::t("Account"), book, &mut acct, &accounts, 150.0) {
                     if f.from == f.account {
@@ -363,7 +363,7 @@ pub fn show(ui: &mut Ui, book: &Book, fmt: &Fmt, f: &mut TxnForm, register: Acco
         let left_w = ((w - status_w) * 0.45).max(220.0);
         match f.kind {
             Kind::Transfer => {
-                let accts: Vec<_> = book.accounts.iter().filter(|a| !a.closed && a.kind != mny_model::AccountKind::Investment).collect();
+                let accts: Vec<_> = book.accounts().iter().filter(|a| !a.closed && a.kind != mny_model::AccountKind::Investment).collect();
                 let half = (left_w - gap) / 2.0 - 4.0;
                 ui.vertical(|ui| {
                     caption(ui, crate::i18n::t("From"));

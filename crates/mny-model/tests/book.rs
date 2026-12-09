@@ -86,3 +86,10 @@ fn price_history_of_a_security_is_sorted_by_date() {
     assert_eq!(b.prices_of(air), [(d(2026, 1, 1), 150.0), (d(2026, 3, 1), 170.0)]);
     assert_eq!(b.prices_of(total), [(d(2026, 2, 1), 60.0)]);
 }
+
+#[test]
+fn file_info_is_read_through_an_accessor() {
+    let (b, _) = setup();
+    assert_eq!(b.info().lcid, Some(0x040C));
+    assert!(b.info().default_currency.is_some_and(|c| b.currency(c).is_some()));
+}

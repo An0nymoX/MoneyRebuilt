@@ -40,7 +40,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut SecuritiesState) -> Option<Acti
         let fmt = &doc.fmt;
         let p = pal(ui);
         let sym = doc.default_sym();
-        header(ui, crate::i18n::t("Securities"), &crate::trf!("{} securities", book.securities.len()));
+        header(ui, crate::i18n::t("Securities"), &crate::trf!("{} securities", book.securities().len()));
         if editable {
             ui.horizontal(|ui| {
                 if forms::primary(ui, crate::i18n::t("+ New security")).clicked() {
@@ -51,12 +51,12 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut SecuritiesState) -> Option<Acti
         }
         // Total quantity held per security, across investment accounts.
         let mut held: std::collections::HashMap<SecurityId, f64> = Default::default();
-        for a in book.accounts.iter().filter(|a| a.kind == AccountKind::Investment) {
+        for a in book.accounts().iter().filter(|a| a.kind == AccountKind::Investment) {
             for h in book.holdings(a.id) {
                 *held.entry(h.security).or_default() += h.quantity;
             }
         }
-        let mut secs: Vec<_> = book.securities.iter().collect();
+        let mut secs: Vec<_> = book.securities().iter().collect();
         secs.sort_by(|a, b| {
             let ha = held.get(&a.id).copied().unwrap_or(0.0) > 1e-9;
             let hb = held.get(&b.id).copied().unwrap_or(0.0) > 1e-9;
@@ -129,7 +129,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut SecuritiesState) -> Option<Acti
                 card(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     section_title(ui, &crate::trf!("Price history — {}", sec.name));
-                    let hist = book.prices.get(&sec.id).cloned().unwrap_or_default();
+                    let hist = book.prices_of(sec.id);
                     if hist.is_empty() {
                         ui.label(weak(ui, crate::i18n::t("No prices recorded.")));
                         return;

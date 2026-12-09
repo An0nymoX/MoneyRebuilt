@@ -388,7 +388,7 @@ fn net_worth(ui: &mut Ui, doc: &Doc) {
     let sym = doc.default_sym();
     let book = &doc.book;
     let Some((first, _)) = book.date_range() else { return };
-    let series = report::net_worth_series(book, Period { start: first, end: doc.as_of }, book.info.default_currency);
+    let series = report::net_worth_series(book, Period { start: first, end: doc.as_of }, book.info().default_currency);
     let pts: Vec<(NaiveDate, f64)> = series.iter().map(|(d, a)| (*d, a.to_f64())).collect();
     card(ui, |ui| {
         ui.set_min_width(ui.available_width());

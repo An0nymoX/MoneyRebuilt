@@ -291,7 +291,7 @@ pub fn target_choices(book: &Book, transfers_from: Option<AccountId>, kind: Opti
 /// Accounts a transfer from `from` can go to: open, holding money, not
 /// `from` itself (investment accounts are reached through their cash).
 pub fn transfer_accounts(book: &Book, from: AccountId) -> Vec<&Account> {
-    let mut v: Vec<&Account> = book.accounts.iter().filter(|a| a.id != from && !a.closed && a.kind != AccountKind::Investment).collect();
+    let mut v: Vec<&Account> = book.accounts().iter().filter(|a| a.id != from && !a.closed && a.kind != AccountKind::Investment).collect();
     v.sort_by_key(|a| (a.kind.group(), a.name.to_lowercase()));
     v
 }
@@ -364,7 +364,7 @@ fn payee_matches<'b>(book: &'b Book, text: &str) -> Vec<&'b str> {
     }
     let mut starts = Vec::new();
     let mut contains = Vec::new();
-    for p in book.payees.iter().filter(|p| !p.hidden) {
+    for p in book.payees().iter().filter(|p| !p.hidden) {
         let f = fold(&p.name);
         if f.starts_with(&needle) {
             starts.push(p.name.as_str());
