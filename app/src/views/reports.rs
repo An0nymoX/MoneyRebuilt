@@ -1,9 +1,9 @@
 //! Reports: spending/income by category, cash flow, net worth.
 
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
-use mny_model::report::{self, AccountFilter, CategoryLine, CategoryTotal, Period, add_months, month_end};
+use mny_model::report::{self, AccountFilter, CategoryLine, CategoryTotal, Period, PeriodPreset};
 use mny_model::{Amount, CategoryKind};
 
 use crate::app::{Action, Doc};
@@ -34,48 +34,16 @@ impl ReportKind {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum PeriodPreset {
-    ThisMonth,
-    LastMonth,
-    #[default]
-    ThisYear,
-    LastYear,
-    Last12,
-    All,
-}
-
-impl PeriodPreset {
-    const ALL: [PeriodPreset; 6] = [Self::ThisMonth, Self::LastMonth, Self::ThisYear, Self::LastYear, Self::Last12, Self::All];
-    fn label(self) -> &'static str {
-        match self {
-            Self::ThisMonth => crate::i18n::t("This month"),
-            Self::LastMonth => crate::i18n::t("Last month"),
-            Self::ThisYear => crate::i18n::t("This year"),
-            Self::LastYear => crate::i18n::t("Last year"),
-            Self::Last12 => crate::i18n::t("Last 12 months"),
-            Self::All => crate::i18n::t("All dates"),
-        }
-    }
-    fn period(self, doc: &Doc) -> Period {
-        let a = doc.as_of;
-        let first = NaiveDate::from_ymd_opt(a.year(), a.month(), 1).expect("valid");
-        match self {
-            Self::ThisMonth => Period::month(a.year(), a.month()),
-            Self::LastMonth => {
-                let d = add_months(first, -1);
-                Period::month(d.year(), d.month())
-            }
-            Self::ThisYear => Period { start: NaiveDate::from_ymd_opt(a.year(), 1, 1).expect("valid"), end: a },
-            Self::LastYear => Period::year(a.year() - 1),
-            Self::Last12 => Period { start: add_months(first, -11), end: month_end(a) },
-            Self::All => match doc.book.date_range() {
-                Some((s, e)) => Period { start: s, end: e.max(a) },
-                None => Period::year(a.year()),
-            },
-        }
-    }
-}
+/// The date presets reports offer; they open on the year so far.
+const PRESETS: [PeriodPreset; 7] = [
+    PeriodPreset::ThisMonth,
+    PeriodPreset::LastMonth,
+    PeriodPreset::YearToDate,
+    PeriodPreset::ThisYear,
+    PeriodPreset::LastYear,
+    PeriodPreset::Last12Months,
+    PeriodPreset::AllDates,
+];
 
 pub struct ReportsState {
     kind: ReportKind,
@@ -88,7 +56,7 @@ pub struct ReportsState {
 
 impl Default for ReportsState {
     fn default() -> Self {
-        ReportsState { kind: ReportKind::default(), preset: PeriodPreset::default(), rollup: true, detail: None }
+        ReportsState { kind: ReportKind::default(), preset: PeriodPreset::YearToDate, rollup: true, detail: None }
     }
 }
 
@@ -117,12 +85,12 @@ pub fn show(ui: &mut Ui, doc: &Doc, st: &mut ReportsState) -> Option<Action> {
         |ui, st| {
             ui.horizontal(|ui| {
                 if st.kind != ReportKind::NetWorth {
-                    crate::forms::combo(ui, "rep_period", crate::i18n::t("Period"), st.preset.label(), 150.0, |ui| {
-                        for pr in PeriodPreset::ALL {
-                            ui.selectable_value(&mut st.preset, pr, pr.label());
+                    crate::forms::combo(ui, "rep_period", crate::i18n::t("Period"), crate::forms::preset_label(st.preset), 150.0, |ui| {
+                        for pr in PRESETS {
+                            ui.selectable_value(&mut st.preset, pr, crate::forms::preset_label(pr));
                         }
                     });
-                    let per = st.preset.period(doc);
+                    let per = st.preset.period(doc.as_of, &doc.book);
                     ui.label(weak(ui, crate::trf!("{} – {}", doc.fmt.date(per.start), doc.fmt.date(per.end))));
                 }
                 if matches!(st.kind, ReportKind::Spending | ReportKind::Income) {
@@ -149,7 +117,7 @@ fn by_category(ui: &mut Ui, doc: &Doc, st: &mut ReportsState, kind: CategoryKind
     let p = pal(ui);
     let fmt = &doc.fmt;
     let sym = doc.default_sym();
-    let period = st.preset.period(doc);
+    let period = st.preset.period(doc.as_of, &doc.book);
     let cats = report::by_category(&doc.book, period, &AccountFilter::default(), kind, st.rollup);
     if let Some(detail) = st.detail {
         return category_detail(ui, doc, st, kind, period, &cats, detail);
@@ -349,7 +317,7 @@ fn cash_flow(ui: &mut Ui, doc: &Doc, st: &ReportsState) {
     let p = pal(ui);
     let fmt = &doc.fmt;
     let sym = doc.default_sym();
-    let period = st.preset.period(doc);
+    let period = st.preset.period(doc.as_of, &doc.book);
     let months = report::monthly_cash_flow(&doc.book, period, &AccountFilter::default());
     card(ui, |ui| {
         ui.set_min_width(ui.available_width());
@@ -388,7 +356,7 @@ fn net_worth(ui: &mut Ui, doc: &Doc) {
     let sym = doc.default_sym();
     let book = &doc.book;
     let Some((first, _)) = book.date_range() else { return };
-    let series = report::net_worth_series(book, Period { start: first, end: doc.as_of }, book.info.default_currency);
+    let series = report::net_worth_series(book, Period { start: first, end: doc.as_of }, book.info().default_currency);
     let pts: Vec<(NaiveDate, f64)> = series.iter().map(|(d, a)| (*d, a.to_f64())).collect();
     card(ui, |ui| {
         ui.set_min_width(ui.available_width());

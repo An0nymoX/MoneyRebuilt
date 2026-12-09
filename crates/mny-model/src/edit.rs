@@ -32,6 +32,11 @@ pub enum EditError {
     UnknownBudget,
     #[error("unknown scheduled transaction")]
     UnknownSchedule,
+    /// The change would move a reconciled balance: a Reconciled transaction
+    /// (or a Leg of its group) keeps its status, amount and account, and is
+    /// not deleted, until it is Unreconciled.
+    #[error("this transaction is reconciled: unreconcile it first")]
+    Reconciled,
     #[error("{0}")]
     Invalid(String),
 }
@@ -41,6 +46,25 @@ fn invalid<T>(msg: impl Into<String>) -> Result<T, EditError> {
 }
 
 pub type EditResult<T> = Result<T, EditError>;
+
+/// Whether money can be transferred into or out of `a` directly. An
+/// investment account holds securities; its cash account holds the money.
+fn holds_transfers(a: &Account) -> bool {
+    a.kind != AccountKind::Investment
+}
+
+/// Refuses an edit that replaces `before` with `after` if it would move a
+/// reconciled balance: every Reconciled Leg must survive with the same
+/// account, amount and status.
+fn keeps_reconciled(before: &[Transaction], after: &[Transaction]) -> EditResult<()> {
+    for old in before.iter().filter(|t| t.status == Status::Reconciled) {
+        match after.iter().find(|t| t.id == old.id) {
+            Some(new) if new.account == old.account && new.amount == old.amount && new.status == old.status => {}
+            _ => return Err(EditError::Reconciled),
+        }
+    }
+    Ok(())
+}
 
 /// Where a transaction (or a split line) goes.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -157,12 +181,27 @@ impl Book {
                 if a == account {
                     return invalid("a transfer needs two different accounts");
                 }
-                if other.kind == AccountKind::Investment {
+                if !holds_transfers(other) {
                     return invalid("transfer to the investment account's cash account instead");
                 }
                 Ok(())
             }
         }
+    }
+
+    /// Open accounts that can take part in a **Transfer**, in the order the
+    /// forms show them: by account group, then by name. Investment accounts
+    /// are left out: they are reached through their cash account.
+    pub fn transfer_accounts(&self) -> Vec<&Account> {
+        let mut v: Vec<&Account> = self.accounts.iter().filter(|a| !a.closed && holds_transfers(a)).collect();
+        v.sort_by_key(|a| (a.kind.group(), a.name.to_lowercase()));
+        v
+    }
+
+    /// Accounts a **Transfer** from `from` can go to: the
+    /// [`transfer_accounts`](Self::transfer_accounts) other than `from`.
+    pub fn transfer_targets(&self, from: AccountId) -> Vec<&Account> {
+        self.transfer_accounts().into_iter().filter(|a| a.id != from).collect()
     }
 
     /// Builds a transaction and its transfer legs. `reuse` maps an account
@@ -321,7 +360,7 @@ impl Book {
         let edited = if members.contains(&id) && id != root && input.account == self.txn(id).map_or(0, |t| t.account) { id } else { root };
         let removed = self.remove_ids(&members);
         let mut reuse: Vec<(AccountId, TxnId, Status)> = removed.iter().filter(|t| t.id != edited).map(|t| (t.account, t.id, t.status)).collect();
-        match self.build_group(edited, input, &mut reuse, false) {
+        match self.build_group(edited, input, &mut reuse, false).and_then(|g| keeps_reconciled(&removed, &g).map(|_| g)) {
             Ok(group) => {
                 self.transactions.extend(group);
                 self.reindex();
@@ -338,13 +377,41 @@ impl Book {
     /// Deletes a transaction with all its legs.
     pub fn delete_transaction(&mut self, id: TxnId) -> EditResult<()> {
         let (_, members) = self.group_members(id)?;
+        if !self.reconciled_legs(id).is_empty() {
+            return Err(EditError::Reconciled);
+        }
         self.remove_ids(&members);
         self.reindex();
         Ok(())
     }
 
+    /// Changes a transaction's status. A Reconciled one keeps it: only
+    /// [`Book::unreconcile`] takes it back.
     pub fn set_status(&mut self, id: TxnId, status: Status) -> EditResult<()> {
-        self.txn_mut(id).ok_or(EditError::UnknownTransaction)?.status = status;
+        let t = self.txn_mut(id).ok_or(EditError::UnknownTransaction)?;
+        if t.status == Status::Reconciled && status != Status::Reconciled {
+            return Err(EditError::Reconciled);
+        }
+        t.status = status;
+        Ok(())
+    }
+
+    /// The Reconciled Legs of the transaction (or Transfer, or split) that
+    /// `id` belongs to: what has to be Unreconciled before it can change
+    /// amount, account or status, or be deleted.
+    pub fn reconciled_legs(&self, id: TxnId) -> Vec<TxnId> {
+        let members = self.group_members(id).map(|(_, m)| m).unwrap_or_default();
+        members.into_iter().filter(|&m| self.txn(m).is_some_and(|t| t.status == Status::Reconciled)).collect()
+    }
+
+    /// Unreconcile: takes a Reconciled transaction back to Cleared, the only
+    /// way out of Reconciled.
+    pub fn unreconcile(&mut self, id: TxnId) -> EditResult<()> {
+        let t = self.txn_mut(id).ok_or(EditError::UnknownTransaction)?;
+        if t.status != Status::Reconciled {
+            return invalid("only a reconciled transaction can be unreconciled");
+        }
+        t.status = Status::Cleared;
         Ok(())
     }
 
@@ -927,7 +994,7 @@ impl Book {
         let members: Vec<TxnId> = std::iter::once(root).chain(self.txn(root).and_then(|t| t.peer)).collect();
         let removed = self.remove_ids(&members);
         let mut reuse: Vec<(AccountId, TxnId, Status)> = removed.iter().filter(|t| t.id != root).map(|t| (t.account, t.id, t.status)).collect();
-        match self.build_trade(root, input, &mut reuse) {
+        match self.build_trade(root, input, &mut reuse).and_then(|g| keeps_reconciled(&removed, &g).map(|_| g)) {
             Ok(g) => {
                 self.transactions.extend(g);
                 self.reindex();
@@ -965,7 +1032,7 @@ impl Book {
             return invalid("trades go in an investment account");
         }
         self.security(input.security).ok_or(EditError::UnknownSecurity)?;
-        let gross = Amount((input.quantity * input.price * Amount::SCALE as f64).round() as i64);
+        let gross = Amount::of_shares(input.quantity, input.price);
         let (inv_amount, cash_moves) = match input.action {
             InvestAction::Buy => {
                 if input.quantity <= 0.0 {

@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::search::fold;
-use crate::{Book, Category, CategoryId, CategoryKind};
+use crate::{Amount, Book, Category, CategoryId, CategoryKind, Transaction};
 
 /// Repairs a category tree read from a file, which may be damaged: the
 /// level-0 categories are the roots; a cycle is broken at its top-most
@@ -73,6 +73,36 @@ pub(crate) fn repair(categories: &mut [Category]) {
         } else {
             categories[i].level = depth;
         }
+    }
+}
+
+/// A category's rolled-up total: its own lines and its subcategories'.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rollup {
+    pub total: Amount,
+    /// How many lines make up the total.
+    pub count: usize,
+}
+
+/// Category-bearing lines of a transaction: the splits, or the whole amount.
+/// Transfers are not income or expense and are omitted.
+pub fn category_lines(t: &Transaction) -> Vec<(Option<CategoryId>, Amount)> {
+    lines_with_memo(t).into_iter().map(|(c, a, _)| (c, a)).collect()
+}
+
+/// [`category_lines`] with each line's memo (a split line's own, or else
+/// the transaction's).
+pub(crate) fn lines_with_memo(t: &Transaction) -> Vec<(Option<CategoryId>, Amount, &str)> {
+    if t.is_split() {
+        t.splits
+            .iter()
+            .filter(|s| s.transfer.is_none())
+            .map(|s| (s.category, s.amount, if s.memo.is_empty() { t.memo.as_str() } else { s.memo.as_str() }))
+            .collect()
+    } else if t.transfer.is_some() || t.is_investment() {
+        Vec::new()
+    } else {
+        vec![(t.category, t.amount, t.memo.as_str())]
     }
 }
 
@@ -151,6 +181,40 @@ impl Book {
             }
         }
         out
+    }
+
+    /// Whether a line counts as income or expense: its category's kind, or,
+    /// for an Uncategorised line, income when positive and expense when
+    /// negative. (Transfers count as neither: [`Book::category_lines`]
+    /// leaves them out.)
+    pub fn line_kind(&self, category: Option<CategoryId>, amount: Amount) -> CategoryKind {
+        match category.and_then(|c| self.category(c)) {
+            Some(c) => c.kind,
+            None if amount.is_negative() => CategoryKind::Expense,
+            None => CategoryKind::Income,
+        }
+    }
+
+    /// Totals of `lines` per category, each line added to its own category
+    /// and to every ancestor below the income or expense root.
+    pub fn roll_up(&self, lines: impl IntoIterator<Item = (CategoryId, Amount)>) -> HashMap<CategoryId, Rollup> {
+        let mut out: HashMap<CategoryId, Rollup> = HashMap::new();
+        for (c, amount) in lines {
+            let Some(cat) = self.category(c) else { continue };
+            let below_root = self.category_ancestors(c).into_iter().filter(|a| self.category(*a).is_some_and(|a| a.level > 0));
+            for id in std::iter::once(cat.id).filter(|_| cat.level > 0).chain(below_root) {
+                let e = out.entry(id).or_default();
+                e.total += amount;
+                e.count += 1;
+            }
+        }
+        out
+    }
+
+    /// All-time totals of every categorised line in every account, rolled up
+    /// the tree (signed like the transactions: expenses negative).
+    pub fn category_totals(&self) -> HashMap<CategoryId, Rollup> {
+        self.roll_up(self.transactions.iter().flat_map(category_lines).filter_map(|(c, a)| Some((c?, a))))
     }
 
     /// Finds a category by its Category path, such as `Food : Groceries` or

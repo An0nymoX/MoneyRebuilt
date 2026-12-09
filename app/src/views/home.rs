@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use chrono::{Datelike, Duration, NaiveDate};
 use eframe::egui::{self, Align, Layout, RichText, Ui};
-use mny_model::report::{self, AccountFilter, Period, add_months, month_end};
+use mny_model::report::{self, AccountFilter, PeriodPreset};
 use mny_model::{AccountGroup, Amount, CategoryId, CategoryKind};
 
 use crate::app::{Action, Doc};
@@ -28,7 +28,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
         if a.is_watch_list() {
             continue;
         }
-        match book.account_value_default(a.id) {
+        match book.account_value_default(a.id, doc.as_of) {
             Some(v) => *by_group.entry(a.kind.group()).or_default() += v,
             None => unconverted += 1,
         }
@@ -42,7 +42,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
         header(
             ui,
             crate::i18n::t("Overview"),
-            &crate::trf!("As of {}  ·  {} accounts  ·  {} transactions", fmt.date(doc.as_of), open_accounts, book.transactions.len()),
+            &crate::trf!("As of {}  ·  {} accounts  ·  {} transactions", fmt.date(doc.as_of), open_accounts, book.transactions().len()),
         );
 
         ui.columns(4, |cols| {
@@ -73,8 +73,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
         });
         ui.add_space(16.0);
 
-        let first_of = NaiveDate::from_ymd_opt(doc.as_of.year(), doc.as_of.month(), 1).expect("valid");
-        let year_period = Period { start: add_months(first_of, -11), end: month_end(doc.as_of) };
+        let year_period = PeriodPreset::Last12Months.period(doc.as_of, book);
         let flow = report::monthly_cash_flow(book, year_period, &AccountFilter::default());
 
         two_cols(
@@ -105,11 +104,10 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
                 card(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     // This month, or the previous one if nothing was spent yet.
-                    let mut period = Period::month(doc.as_of.year(), doc.as_of.month());
+                    let mut period = PeriodPreset::ThisMonth.period(doc.as_of, book);
                     let mut cats = report::by_category(book, period, &AccountFilter::default(), CategoryKind::Expense, true);
                     if cats.iter().all(|c| c.total.cents() <= 0) {
-                        let prev = add_months(first_of, -1);
-                        period = Period::month(prev.year(), prev.month());
+                        period = PeriodPreset::LastMonth.period(doc.as_of, book);
                         cats = report::by_category(book, period, &AccountFilter::default(), CategoryKind::Expense, true);
                     }
                     section_title(ui, &crate::trf!("Spending — {}", fmt.month_year(period.start.year(), period.start.month())));
@@ -146,7 +144,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
                                     *action = Some(Action::Nav(Nav::Register(a.id)));
                                 }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(money_rich(p, fmt, book.account_value(a.id), doc.sym(a.id)));
+                                    ui.label(money_rich(p, fmt, book.account_value(a.id, doc.as_of), doc.sym(a.id)));
                                 });
                             });
                         }
@@ -158,7 +156,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
                     ui.set_min_width(ui.available_width());
                     section_title(ui, crate::i18n::t("Upcoming bills & deposits"));
                     let horizon = doc.as_of + Duration::days(45);
-                    let upcoming: Vec<_> = book.scheduled.iter().filter(|s| s.next_date.is_some_and(|d| d <= horizon)).take(10).collect();
+                    let upcoming: Vec<_> = book.scheduled().iter().filter(|s| s.next_date.is_some_and(|d| d <= horizon)).take(10).collect();
                     if upcoming.is_empty() {
                         ui.label(weak(ui, crate::i18n::t("Nothing scheduled in the next 45 days.")));
                     }
@@ -176,7 +174,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
                             });
                         });
                     }
-                    if !book.scheduled.is_empty() && ui.link(crate::i18n::t("See all scheduled transactions →")).clicked() {
+                    if !book.scheduled().is_empty() && ui.link(crate::i18n::t("See all scheduled transactions →")).clicked() {
                         *action = Some(Action::Nav(Nav::Bills));
                     }
                 });
@@ -187,9 +185,9 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
         card(ui, |ui| {
             ui.set_min_width(ui.available_width());
             section_title(ui, crate::i18n::t("Net worth over time"));
-            if let Some((first, _)) = book.date_range() {
-                let period = Period { start: first, end: doc.as_of };
-                let series = report::net_worth_series(book, period, book.info.default_currency);
+            if book.date_range().is_some() {
+                let period = PeriodPreset::AllDates.period(doc.as_of, book);
+                let series = report::net_worth_series(book, period, book.info().default_currency);
                 let pts: Vec<(NaiveDate, f64)> = series.iter().map(|(d, a)| (*d, a.to_f64())).collect();
                 charts::balance_line(ui, "home_nw", &pts, fmt, sym, 220.0);
                 ui.label(weak(ui, crate::trf!("Accounts in {sym} only; investments at the price in effect each month.")).size(11.5));

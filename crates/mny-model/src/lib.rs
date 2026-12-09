@@ -26,6 +26,7 @@ pub mod search;
 pub mod store;
 
 pub use amount::Amount;
+pub use category_tree::{Rollup, category_lines};
 pub use chrono::NaiveDate;
 pub use edit::{AccountInput, EditError, LineInput, ScheduleEnd, ScheduleInput, Target, TradeInput, TxnInput};
 pub use load::LoadError;
@@ -92,7 +93,7 @@ impl AccountGroup {
     pub const ALL: [AccountGroup; 6] = [Self::Banking, Self::Credit, Self::Investments, Self::Assets, Self::Liabilities, Self::Other];
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Account {
     pub id: AccountId,
     pub name: String,
@@ -127,7 +128,7 @@ pub enum CategoryKind {
     Expense,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Category {
     pub id: CategoryId,
     pub name: String,
@@ -138,14 +139,14 @@ pub struct Category {
     pub tax_related: bool,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Payee {
     pub id: PayeeId,
     pub name: String,
     pub hidden: bool,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Currency {
     pub id: CurrencyId,
     pub name: String,
@@ -205,7 +206,7 @@ impl Status {
 }
 
 /// One line of a split transaction.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Split {
     pub id: TxnId,
     pub category: Option<CategoryId>,
@@ -274,7 +275,7 @@ impl InvestAction {
 }
 
 /// Trade details from `TRN_INV`.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq)]
 pub struct Trade {
     pub action: InvestAction,
     pub quantity: f64,
@@ -282,24 +283,7 @@ pub struct Trade {
     pub commission: Amount,
 }
 
-/// A position in one security within one investment account.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
-pub struct Holding {
-    pub account: AccountId,
-    pub security: SecurityId,
-    pub quantity: f64,
-    /// Net cash invested (buys minus sells).
-    pub cost: Amount,
-    pub last_price: Option<(NaiveDate, f64)>,
-}
-
-impl Holding {
-    pub fn market_value(&self) -> Option<Amount> {
-        self.last_price.map(|(_, p)| Amount((self.quantity * p * Amount::SCALE as f64).round() as i64))
-    }
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Transaction {
     pub trade: Option<Trade>,
     pub id: TxnId,
@@ -340,7 +324,7 @@ impl Transaction {
 /// Money anchors a series on its first occurrence (`BILL.dt`) and records
 /// progress as the index of the next unpaid occurrence (`iinstNextUnpaid`),
 /// so the next due date is `dt` advanced by that many periods.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Scheduled {
     pub id: i32,
     pub template: Transaction,
@@ -473,8 +457,10 @@ impl Frequency {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self.code {
+    /// English label, the same on every screen ("Monthly", "Every 2 weeks").
+    /// A multiplier without a name of its own reads "Every 3 × weekly".
+    pub fn label(self) -> String {
+        let unit = match self.code {
             0 => "once",
             1 => "daily",
             2 => "weekly",
@@ -482,11 +468,32 @@ impl Frequency {
             4 => "quarterly",
             5 => "yearly",
             _ => "custom",
-        }
+        };
+        let n = if self.count > 0.0 { self.count } else { 1.0 };
+        let named = |c: f64| (n - c).abs() < 1e-9;
+        let name = match self.code {
+            0 => Some("Once"),
+            _ if named(1.0) => Some(match self.code {
+                1 => "Daily",
+                2 => "Weekly",
+                3 => "Monthly",
+                4 => "Quarterly",
+                5 => "Yearly",
+                _ => "Custom",
+            }),
+            2 if named(2.0) => Some("Every 2 weeks"),
+            2 if named(4.0) => Some("Every 4 weeks"),
+            3 if named(2.0) => Some("Every 2 months"),
+            3 if named(4.0) => Some("Every 4 months"),
+            3 if named(6.0) => Some("Every 6 months"),
+            5 if named(2.0) => Some("Every 2 years"),
+            _ => None,
+        };
+        name.map_or_else(|| format!("Every {n} × {unit}"), str::to_string)
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct BudgetItem {
     pub category: Option<CategoryId>,
     pub name: String,
@@ -506,7 +513,7 @@ impl BudgetItem {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Budget {
     pub id: i32,
     /// Stored name; often empty in Money files.
@@ -539,7 +546,7 @@ impl Book {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Security {
     pub id: SecurityId,
     pub name: String,
@@ -547,7 +554,7 @@ pub struct Security {
 }
 
 /// File-level settings from the `DHD` table.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Default)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Default, PartialEq)]
 pub struct FileInfo {
     pub default_currency: Option<CurrencyId>,
     pub lcid: Option<i32>,
@@ -650,6 +657,45 @@ impl Book {
         self.next_txn_id = self.next_txn_id.max(max + 1);
     }
 
+    /// File-level settings: default currency, language, active budget.
+    pub fn info(&self) -> &FileInfo {
+        &self.info
+    }
+    pub fn accounts(&self) -> &[Account] {
+        &self.accounts
+    }
+    pub fn categories(&self) -> &[Category] {
+        &self.categories
+    }
+    pub fn payees(&self) -> &[Payee] {
+        &self.payees
+    }
+    pub fn currencies(&self) -> &[Currency] {
+        &self.currencies
+    }
+    /// Posted, top-level transactions sorted by (date, id).
+    pub fn transactions(&self) -> &[Transaction] {
+        &self.transactions
+    }
+    /// The **Scheduled transactions**.
+    pub fn scheduled(&self) -> &[Scheduled] {
+        &self.scheduled
+    }
+    pub fn budgets(&self) -> &[Budget] {
+        &self.budgets
+    }
+    pub fn securities(&self) -> &[Security] {
+        &self.securities
+    }
+    /// Price history per security, each sorted by date.
+    pub fn prices(&self) -> &HashMap<SecurityId, Vec<(NaiveDate, f64)>> {
+        &self.prices
+    }
+    /// Exchange rates: (from, to) -> (date, rate) meaning 1 `from` = rate `to`.
+    pub fn rates(&self) -> &HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)> {
+        &self.rates
+    }
+
     pub fn txn(&self, id: TxnId) -> Option<&Transaction> {
         self.txn_idx.get(&id).map(|&i| &self.transactions[i])
     }
@@ -727,6 +773,21 @@ impl Book {
         self.securities.iter().find(|s| s.id == id)
     }
 
+    /// The **Scheduled transaction** with this id.
+    pub fn scheduled_by_id(&self, id: i32) -> Option<&Scheduled> {
+        self.scheduled.iter().find(|s| s.id == id)
+    }
+
+    /// The budget with this id.
+    pub fn budget_by_id(&self, id: i32) -> Option<&Budget> {
+        self.budgets.iter().find(|b| b.id == id)
+    }
+
+    /// Price history of a security, sorted by date; empty when it has none.
+    pub fn prices_of(&self, sec: SecurityId) -> &[(NaiveDate, f64)] {
+        self.prices.get(&sec).map_or(&[], Vec::as_slice)
+    }
+
     /// Converts using the most recent stored rate (direct or inverse).
     pub fn convert(&self, amount: Amount, from: CurrencyId, to: CurrencyId) -> Option<Amount> {
         if from == to {
@@ -745,9 +806,9 @@ impl Book {
         Some(Amount((amount.0 as f64 * factor).round() as i64))
     }
 
-    /// Account value in the file's default currency, if convertible.
-    pub fn account_value_default(&self, acct: AccountId) -> Option<Amount> {
-        let v = self.account_value(acct);
+    /// Account value on `day` in the file's default currency, if convertible.
+    pub fn account_value_default(&self, acct: AccountId, day: NaiveDate) -> Option<Amount> {
+        let v = self.account_value(acct, day);
         let from = self.account(acct)?.currency.or(self.info.default_currency)?;
         let to = self.info.default_currency.unwrap_or(from);
         self.convert(v, from, to)
@@ -762,35 +823,6 @@ impl Book {
         let v = self.prices.get(&sec)?;
         let i = v.partition_point(|(d, _)| *d <= date);
         (i > 0).then(|| v[i - 1].1)
-    }
-
-    /// Open positions of an investment account.
-    pub fn holdings(&self, acct: AccountId) -> Vec<Holding> {
-        let mut map: HashMap<SecurityId, Holding> = HashMap::new();
-        for t in self.transactions_for(acct) {
-            let (Some(sec), Some(trade)) = (t.security, t.trade) else { continue };
-            let h = map.entry(sec).or_insert_with(|| Holding {
-                account: acct,
-                security: sec,
-                quantity: 0.0,
-                cost: Amount::ZERO,
-                last_price: self.latest_price(sec),
-            });
-            match trade.action.share_direction() {
-                1 => {
-                    h.quantity += trade.quantity;
-                    h.cost += t.amount;
-                }
-                -1 => {
-                    h.quantity -= trade.quantity;
-                    h.cost += t.amount;
-                }
-                _ => {}
-            }
-        }
-        let mut v: Vec<Holding> = map.into_values().filter(|h| h.quantity.abs() > 1e-9).collect();
-        v.sort_by_key(|h| h.security);
-        v
     }
 
     /// Cash account belonging to an investment account (Money's
@@ -811,19 +843,20 @@ impl Book {
         (self.investment_cash(owner) == Some(acct)).then_some(owner)
     }
 
-    /// Market value of an investment account's securities (falling back to
-    /// net cost when a price is missing).
-    pub fn securities_value(&self, acct: AccountId) -> Amount {
-        self.holdings(acct).iter().map(|h| h.market_value().unwrap_or(h.cost)).sum()
+    /// Value of an investment account's securities on `day`: the sum of its
+    /// open **Positions**' values (at **Cost** when a price is missing).
+    pub fn securities_value(&self, acct: AccountId, day: NaiveDate) -> Amount {
+        performance::open_positions(self, acct, day).iter().map(performance::Position::value).sum()
     }
 
     /// Value shown for an account, as Money shows it: an investment account
-    /// is its securities plus its cash account; a watch list is worth nothing.
-    pub fn account_value(&self, acct: AccountId) -> Amount {
+    /// is its securities on `day` plus its cash account; a watch list is
+    /// worth nothing.
+    pub fn account_value(&self, acct: AccountId, day: NaiveDate) -> Amount {
         match self.account(acct) {
             Some(a) if a.is_watch_list() => Amount::ZERO,
             Some(a) if a.kind == AccountKind::Investment => {
-                self.securities_value(acct) + self.investment_cash(acct).map_or(Amount::ZERO, |c| self.balance(c))
+                self.securities_value(acct, day) + self.investment_cash(acct).map_or(Amount::ZERO, |c| self.balance(c))
             }
             _ => self.balance(acct),
         }

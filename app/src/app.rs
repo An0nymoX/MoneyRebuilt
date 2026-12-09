@@ -557,7 +557,7 @@ impl MoneyApp {
                 for a in in_group {
                     // A cash component's register belongs to its investment account.
                     let selected = self.nav == Nav::Register(a.id) || book.investment_cash(a.id).is_some_and(|c| self.nav == Nav::Register(c));
-                    let value = book.account_value(a.id);
+                    let value = book.account_value(a.id, doc.as_of);
                     let (text, color) = if a.is_watch_list() {
                         (crate::i18n::t("watch list").to_string(), p.weak)
                     } else {
@@ -950,7 +950,7 @@ impl MoneyApp {
     fn auto_enter(&mut self) {
         let Some(doc) = &mut self.doc else { return };
         let today = doc.as_of;
-        let pending = doc.book.scheduled.iter().any(|s| {
+        let pending = doc.book.scheduled().iter().any(|s| {
             s.auto_enter.is_some_and(|n| s.due_by(today.checked_add_days(chrono::Days::new(u64::from(n))).unwrap_or(chrono::NaiveDate::MAX)))
         });
         if !doc.editable || !pending {

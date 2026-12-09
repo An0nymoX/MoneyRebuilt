@@ -151,7 +151,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action
             }
         });
         ui.add_space(10.0);
-        if book.accounts.is_empty() {
+        if book.accounts().is_empty() {
             card(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(RichText::new(crate::i18n::t("No accounts yet")).size(16.0).strong());
@@ -166,7 +166,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action
                 if accts.is_empty() {
                     continue;
                 }
-                let total: Amount = accts.iter().filter(|a| !a.is_watch_list()).filter_map(|a| book.account_value_default(a.id)).sum();
+                let total: Amount = accts.iter().filter(|a| !a.is_watch_list()).filter_map(|a| book.account_value_default(a.id, doc.as_of)).sum();
                 card(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
@@ -212,7 +212,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action
                                 if a.is_watch_list() {
                                     ui.label(weak(ui, crate::i18n::t("watch list")));
                                 } else {
-                                    ui.label(money_rich(p, fmt, book.account_value(a.id), doc.sym(a.id)));
+                                    ui.label(money_rich(p, fmt, book.account_value(a.id, doc.as_of), doc.sym(a.id)));
                                 }
                             });
                             if doc.editable && ui.small_button(crate::i18n::t("✏ Edit")).clicked() {
@@ -277,13 +277,13 @@ fn dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut AccountsState) -> Option<
                 ui.end_row();
                 ui.label(weak(ui, crate::i18n::t("Currency")));
                 let cur_name = |c: Option<CurrencyId>| {
-                    c.or(book.info.default_currency)
+                    c.or(book.info().default_currency)
                         .and_then(|c| book.currency(c))
                         .map_or(crate::i18n::t("(default)").to_string(), |c| crate::trf!("{} ({})", c.name, c.iso))
                 };
                 forms::combo(ui, "acct_cur", crate::i18n::t("Currency"), cur_name(d.currency), 300.0, |ui| {
-                    let mut list: Vec<_> = book.currencies.iter().filter(|c| !c.hidden || Some(c.id) == d.currency).collect();
-                    list.sort_by_key(|c| (Some(c.id) != book.info.default_currency, c.name.to_lowercase()));
+                    let mut list: Vec<_> = book.currencies().iter().filter(|c| !c.hidden || Some(c.id) == d.currency).collect();
+                    list.sort_by_key(|c| (Some(c.id) != book.info().default_currency, c.name.to_lowercase()));
                     for c in list {
                         ui.selectable_value(&mut d.currency, Some(c.id), crate::trf!("{} ({})", c.name, c.iso));
                     }
@@ -320,7 +320,7 @@ fn dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut AccountsState) -> Option<
                 }
                 if matches!(d.kind, AccountKind::Loan | AccountKind::Liability) {
                     ui.label(weak(ui, crate::i18n::t("Financed asset")));
-                    let assets: Vec<_> = book.accounts.iter().filter(|a| a.kind == AccountKind::Asset).collect();
+                    let assets: Vec<_> = book.accounts().iter().filter(|a| a.kind == AccountKind::Asset).collect();
                     let text = d.related.and_then(|r| book.account(r)).map_or(crate::i18n::t("(none)").to_string(), |a| a.name.clone());
                     forms::combo(ui, "acct_rel", crate::i18n::t("Financed asset"), text, 300.0, |ui| {
                         ui.selectable_value(&mut d.related, None, crate::i18n::t("(none)"));
