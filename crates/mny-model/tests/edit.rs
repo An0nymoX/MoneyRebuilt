@@ -1,19 +1,15 @@
 //! Editing operations: invariants of transfers, splits, schedules, budgets,
 //! categories, payees, investments, and the native file format.
 
+mod common;
+
+use common::{cat, d, eur};
 use mny_model::edit::EditError;
 use mny_model::report::{AccountFilter, Period, budget_report};
 use mny_model::{
-    AccountInput, AccountKind, Amount, Book, Frequency, InvestAction, LineInput, NaiveDate, ScheduleEnd, ScheduleInput, Status, Target, TradeInput,
-    TxnInput, store,
+    AccountInput, AccountKind, Amount, Book, Frequency, InvestAction, LineInput, ScheduleEnd, ScheduleInput, Status, Target, TradeInput, TxnInput,
+    store,
 };
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-fn eur(x: i64) -> Amount {
-    Amount::from_units(x)
-}
 
 /// A French book with a checking account (1 000 €) and savings (500 €).
 fn setup() -> (Book, i32, i32) {
@@ -25,10 +21,6 @@ fn setup() -> (Book, i32, i32) {
     s.opening_balance = eur(500);
     let savings = b.add_account(&s).unwrap();
     (b, checking, savings)
-}
-
-fn cat(b: &Book, path: &str) -> i32 {
-    b.category_by_path(path).unwrap_or_else(|| panic!("category {path}"))
 }
 
 #[test]

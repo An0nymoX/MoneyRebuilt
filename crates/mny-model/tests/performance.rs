@@ -1,17 +1,10 @@
 //! Investment performance: lots, gains, income and annualized return.
 
+mod common;
+
+use common::{d, eur as u, sample_db};
 use mny_model::performance::{by_year, portfolio, positions, totals, valuation_day, xirr};
 use mny_model::{AccountInput, AccountKind, Amount, Book, InvestAction, NaiveDate, TradeInput};
-
-const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
-
-fn u(n: i64) -> Amount {
-    Amount::from_units(n)
-}
 
 fn trade(b: &mut Book, (acct, sec): (i32, i32), date: NaiveDate, action: InvestAction, qty: f64, price: f64, commission: i64) {
     let amount = matches!(action, InvestAction::Dividend | InvestAction::Interest | InvestAction::ReturnOfCapital)
@@ -160,11 +153,9 @@ fn xirr_of_simple_flows() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn agrees_with_holdings_on_money_sample() {
-    if !std::path::Path::new(SAMPLE).exists() {
-        return;
-    }
-    let db = mny_jet::Database::open(SAMPLE, None).unwrap();
+    let db = sample_db();
     let book = Book::from_database(&db).unwrap();
     let day = valuation_day(&book, book.date_range().unwrap().1);
     let ps = portfolio(&book, day);

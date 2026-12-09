@@ -1,22 +1,17 @@
-//! Invariant checks against Money 2005's bundled sample file (skipped if absent).
+//! Invariant checks against Money 2005's bundled sample file (run with
+//! `--include-ignored`).
+
+mod common;
 
 use std::collections::HashMap;
 
-use mny_model::{Amount, Book};
-
-const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
-
-fn sample() -> Option<Book> {
-    if !std::path::Path::new(SAMPLE).exists() {
-        eprintln!("sample.mny not found; skipping");
-        return None;
-    }
-    Some(Book::open(SAMPLE, None).expect("sample opens without a password"))
-}
+use common::sample_book;
+use mny_model::Amount;
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn loads_expected_shape() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     assert_eq!(book.accounts.len(), 16);
     assert!(book.transactions.len() > 200);
     assert!(book.categories.iter().any(|c| c.name == "DÉPENSES"));
@@ -26,16 +21,18 @@ fn loads_expected_shape() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn converts_currencies() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     // 1 EUR = 1.21 USD in the sample; 121 USD -> 100 EUR.
     let eur = book.convert(Amount::from_units(121), 45, 44).unwrap();
     assert_eq!(eur, Amount::from_units(100));
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn split_parents_equal_sum_of_children() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     let splits: Vec<_> = book.transactions.iter().filter(|t| t.is_split()).collect();
     assert!(!splits.is_empty());
     for t in splits {
@@ -45,8 +42,9 @@ fn split_parents_equal_sum_of_children() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn transfers_balance_out() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     // Sum of all transfer legs between each unordered account pair is zero.
     let mut net: HashMap<(i32, i32), i64> = HashMap::new();
     for t in book.transactions.iter().filter(|t| t.is_transfer()) {
@@ -60,8 +58,9 @@ fn transfers_balance_out() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn investment_holdings() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     // "Actions USA" (account 10): one buy of 100 shares of security 10 at 73.00.
     let h = book.holdings(10);
     assert_eq!(h.len(), 1);
@@ -74,8 +73,9 @@ fn investment_holdings() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn loan_patterns_are_not_posted() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     // "Crédit Auto" (16): opened at -12 000 with no real payments yet.
     assert_eq!(book.balance(16), Amount::from_units(-12_000));
     // "Prêt Jean-Louis" (14): -762 + three quarterly payments of 152.40.
@@ -84,8 +84,9 @@ fn loan_patterns_are_not_posted() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn scheduled_series() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     assert_eq!(book.scheduled.len(), 10);
     assert!(book.scheduled.iter().all(|s| !s.finished));
     // "Crédit National": 36 monthly payments starting 2004-09-01.
@@ -98,8 +99,9 @@ fn scheduled_series() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn investment_accounts_include_their_cash() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     // "Actions Europe" (8) owns "Actions Europe (Liquidités)" (9).
     assert_eq!(book.investment_cash(8), Some(9));
     assert_eq!(book.cash_owner(9), Some(8));
@@ -114,9 +116,10 @@ fn investment_accounts_include_their_cash() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn budgets_include_scheduled_bills() {
     use mny_model::report::{AccountFilter, Period, budget_report};
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     let b = book.default_budget().unwrap();
     assert_eq!(b.id, 3, "lowest advanced budget, not the simple one");
     // August 2004: the monthly rent bill (904,34) is planned under Loyer.
@@ -129,8 +132,9 @@ fn budgets_include_scheduled_bills() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn transfers_are_linked_to_their_other_leg() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     for t in book.transactions.iter().filter(|t| t.transfer.is_some()) {
         let peer = t.peer.and_then(|p| book.txn(p)).unwrap_or_else(|| panic!("transfer {} has no peer", t.id));
         assert!(peer.peer == Some(t.id) || peer.splits.iter().any(|s| s.peer == Some(t.id)), "peer of {} links back", t.id);
@@ -142,8 +146,9 @@ fn transfers_are_linked_to_their_other_leg() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn converts_to_native_and_back() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     let bytes = mny_model::store::to_bytes(&book, None).unwrap();
     let back = mny_model::store::from_bytes(&bytes, None).unwrap();
     assert_eq!(back.transactions.len(), book.transactions.len());
@@ -155,8 +160,9 @@ fn converts_to_native_and_back() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn register_running_balance_ends_at_balance() {
-    let Some(book) = sample() else { return };
+    let book = sample_book();
     for a in &book.accounts {
         let reg = book.register(a.id);
         let end = reg.last().map_or(a.opening_balance, |(_, b)| *b);
