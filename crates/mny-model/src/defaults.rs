@@ -105,12 +105,6 @@ impl Book {
     pub(crate) fn cash_suffix(&self) -> &'static str {
         if self.info.lcid.is_some_and(|l| l & 0x3FF == 0x0C) { " (Liquidités)" } else { " (cash)" }
     }
-
-    /// Finds a category by its "Parent : Child" path (case-insensitive).
-    pub fn category_by_path(&self, path: &str) -> Option<CategoryId> {
-        let want = path.trim().to_lowercase();
-        self.categories.iter().find(|c| self.category_path(c.id).to_lowercase() == want).map(|c| c.id)
-    }
 }
 
 impl Frequency {
