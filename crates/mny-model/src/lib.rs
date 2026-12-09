@@ -12,6 +12,7 @@
 //! * Account balance = `ACCT.amtOpen` + Σ posted top-level `TRN.amt`.
 
 mod amount;
+mod category_tree;
 mod defaults;
 pub mod edit;
 pub mod exchange;
@@ -700,44 +701,6 @@ impl Book {
 
     pub fn payee_name(&self, id: Option<PayeeId>) -> &str {
         id.and_then(|i| self.payee(i)).map_or("", |p| p.name.as_str())
-    }
-
-    /// "Parent : Child" path, without the INCOME/EXPENSE root (a root itself
-    /// is named as such).
-    pub fn category_path(&self, id: CategoryId) -> String {
-        if let Some(c) = self.category(id).filter(|c| c.level == 0) {
-            return c.name.clone();
-        }
-        let mut parts = Vec::new();
-        let mut cur = self.category(id);
-        let mut guard = 0;
-        while let Some(c) = cur {
-            if c.level == 0 {
-                break;
-            }
-            parts.push(c.name.as_str());
-            cur = c.parent.and_then(|p| self.category(p));
-            guard += 1;
-            if guard > 16 {
-                break;
-            }
-        }
-        parts.reverse();
-        parts.join(" : ")
-    }
-
-    /// Top-level (level-1) ancestor of a category, for roll-up reports.
-    pub fn top_category(&self, id: CategoryId) -> Option<CategoryId> {
-        let mut cur = self.category(id)?;
-        let mut guard = 0;
-        while cur.level > 1 {
-            cur = self.category(cur.parent?)?;
-            guard += 1;
-            if guard > 16 {
-                return None;
-            }
-        }
-        (cur.level == 1).then_some(cur.id)
     }
 
     /// Text shown in a register's category column.
