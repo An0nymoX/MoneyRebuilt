@@ -744,16 +744,14 @@ impl Book {
         open + self.transactions_for(acct).filter(|t| t.date <= date).map(|t| t.amount).sum::<Amount>()
     }
 
-    /// Register lines (indexes into `transactions`) with running balances.
-    pub fn register(&self, acct: AccountId) -> Vec<(usize, Amount)> {
+    /// Register lines in (date, id) order: each transaction's id with the
+    /// running balance after it. Ids stay valid when edits reorder the book.
+    pub fn register(&self, acct: AccountId) -> Vec<(TxnId, Amount)> {
         let mut bal = self.account(acct).map_or(Amount::ZERO, |a| a.opening_balance);
-        self.transactions
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.account == acct)
-            .map(|(i, t)| {
+        self.transactions_for(acct)
+            .map(|t| {
                 bal += t.amount;
-                (i, bal)
+                (t.id, bal)
             })
             .collect()
     }

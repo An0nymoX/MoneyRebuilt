@@ -85,8 +85,9 @@ impl RegisterState {
 
 struct Cache {
     key: (AccountId, String, RangePreset, u64),
-    /// (index into book.transactions, running balance after it)
-    rows: Vec<(usize, Amount)>,
+    /// (transaction id, running balance after it); read through `Book::txn`,
+    /// so an edit that reorders the book cannot shift the rows.
+    rows: Vec<(TxnId, Amount)>,
     total: usize,
 }
 
@@ -191,10 +192,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         let total = all.len();
         let rows = all
             .into_iter()
-            .filter(|(i, _)| {
-                let t = &book.transactions[*i];
-                st.range.contains(t.date, doc.as_of) && matches(doc, t, &needle)
-            })
+            .filter(|(id, _)| book.txn(*id).is_some_and(|t| st.range.contains(t.date, doc.as_of) && matches(doc, t, &needle)))
             .collect();
         st.cache = Some(Cache { key, rows, total });
         if st.selected.is_some_and(|s| book.txn(s).is_none_or(|t| t.account != acct_id)) {
@@ -214,7 +212,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     let table_h = (ui.available_height() - below - 94.0).max(140.0); // card margins, header row, footer
     let scroll_to_end = st.scrolled_for != Some(acct_id);
     st.scrolled_for = Some(acct_id);
-    let scroll_row = st.scroll_to.take().and_then(|id| cache.rows.iter().position(|(i, _)| book.transactions[*i].id == id));
+    let scroll_row = st.scroll_to.take().and_then(|id| cache.rows.iter().position(|(row, _)| *row == id));
 
     card(ui, |ui| {
         ui.set_min_width(ui.available_width());
@@ -270,8 +268,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         })
         .body(|body| {
             body.rows(24.0, cache.rows.len(), |mut row| {
-                let (idx, bal) = cache.rows[row.index()];
-                let t = &book.transactions[idx];
+                let (id, bal) = cache.rows[row.index()];
+                let Some(t) = book.txn(id) else { return };
                 row.set_selected(st.selected == Some(t.id));
                 for c in &cols {
                     row.col(|ui| {
