@@ -21,7 +21,9 @@ mod load;
 pub mod loan;
 pub mod mnysave;
 pub mod money;
+pub mod net_worth;
 pub mod performance;
+pub mod reconcile;
 pub mod report;
 pub mod search;
 pub mod store;
@@ -31,6 +33,7 @@ pub use category_tree::{Rollup, category_lines};
 pub use chrono::NaiveDate;
 pub use edit::{AccountInput, EditError, LineInput, ScheduleEnd, ScheduleInput, Target, TradeInput, TxnInput};
 pub use money::LoadError;
+pub use net_worth::NetWorth;
 
 use std::collections::HashMap;
 
@@ -772,14 +775,6 @@ impl Book {
         Some(Amount((amount.0 as f64 * factor).round() as i64))
     }
 
-    /// Account value on `day` in the file's default currency, if convertible.
-    pub fn account_value_default(&self, acct: AccountId, day: NaiveDate) -> Option<Amount> {
-        let v = self.account_value(acct, day);
-        let from = self.account(acct)?.currency.or(self.info.default_currency)?;
-        let to = self.info.default_currency.unwrap_or(from);
-        self.convert(v, from, to)
-    }
-
     pub fn latest_price(&self, sec: SecurityId) -> Option<(NaiveDate, f64)> {
         self.prices.get(&sec).and_then(|v| v.last().copied())
     }
@@ -815,16 +810,17 @@ impl Book {
         performance::open_positions(self, acct, day).iter().map(performance::Position::value).sum()
     }
 
-    /// Value shown for an account, as Money shows it: an investment account
-    /// is its securities on `day` plus its cash account; a watch list is
-    /// worth nothing.
+    /// Value of an account at the end of `day`, in its own currency, as Money
+    /// shows it: an investment account is its securities plus its cash
+    /// account's balance on that day; a watch list is worth nothing; any
+    /// other account is its balance on that day.
     pub fn account_value(&self, acct: AccountId, day: NaiveDate) -> Amount {
         match self.account(acct) {
             Some(a) if a.is_watch_list() => Amount::ZERO,
             Some(a) if a.kind == AccountKind::Investment => {
-                self.securities_value(acct, day) + self.investment_cash(acct).map_or(Amount::ZERO, |c| self.balance(c))
+                self.securities_value(acct, day) + self.investment_cash(acct).map_or(Amount::ZERO, |c| self.balance_on(c, day))
             }
-            _ => self.balance(acct),
+            _ => self.balance_on(acct, day),
         }
     }
 

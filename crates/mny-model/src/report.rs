@@ -239,50 +239,18 @@ pub fn monthly_cash_flow(book: &Book, period: Period, filter: &AccountFilter) ->
     map.into_values().collect()
 }
 
-/// Month-end net worth of all accounts held in `currency`. Investment
-/// accounts are valued at the security price in effect on each date
-/// (falling back to net cost when no price is known yet).
-pub fn net_worth_series(book: &Book, period: Period, currency: Option<crate::CurrencyId>) -> Vec<(NaiveDate, Amount)> {
-    let accts: Vec<&crate::Account> = book.accounts.iter().filter(|a| a.currency.or(book.info.default_currency) == currency).collect();
-    let cash_ids: HashSet<AccountId> = accts.iter().filter(|a| a.kind != AccountKind::Investment).map(|a| a.id).collect();
-    let inv_ids: HashSet<AccountId> = accts.iter().filter(|a| a.kind == AccountKind::Investment).map(|a| a.id).collect();
-
-    let mut cash: Amount = accts.iter().filter(|a| cash_ids.contains(&a.id)).map(|a| a.opening_balance).sum();
-    // (security) -> (quantity, net cost)
-    let mut positions: HashMap<crate::SecurityId, (f64, Amount)> = HashMap::new();
-    let mut it = book.transactions.iter().filter(|t| cash_ids.contains(&t.account) || inv_ids.contains(&t.account)).peekable();
-
+/// **Net worth** at each month end of a period, in the default currency
+/// (see [`Book::net_worth`]).
+pub fn net_worth_series(book: &Book, period: Period) -> Vec<(NaiveDate, Amount)> {
     let mut points = Vec::new();
     let mut d = month_end(period.start);
     while d <= month_end(period.end) {
-        while let Some(t) = it.peek() {
-            if t.date > d {
-                break;
-            }
-            if cash_ids.contains(&t.account) {
-                cash += t.amount;
-            } else if let (Some(sec), Some(trade)) = (t.security, t.trade) {
-                let p = positions.entry(sec).or_default();
-                match trade.action.share_direction() {
-                    1 => p.0 += trade.quantity,
-                    -1 => p.0 -= trade.quantity,
-                    _ => {}
-                }
-                if trade.action.share_direction() != 0 {
-                    p.1 += t.amount;
-                }
-            }
-            it.next();
+        points.push((d, book.net_worth(d).total));
+        let next = month_end(add_months(d, 1));
+        if next <= d {
+            break; // the last representable month
         }
-        let invested: Amount = positions
-            .iter()
-            .map(|(&sec, &(qty, cost))| match book.price_on(sec, d) {
-                Some(px) => Amount::of_shares(qty, px),
-                None => cost,
-            })
-            .sum();
-        points.push((d, cash + invested));
-        d = month_end(add_months(d, 1));
+        d = next;
     }
     points
 }
@@ -337,19 +305,14 @@ impl BudgetReport {
 /// Budget line covering category `c`: the closest budgeted category at or
 /// above it; failing that, the closest non-root ancestor that has budgeted
 /// subcategories (Money's implicit "[toutes autres]" line).
-fn budget_anchor(book: &Book, budgeted: &HashSet<CategoryId>, groups: &HashSet<CategoryId>, mut c: CategoryId) -> Option<CategoryId> {
+fn budget_anchor(book: &Book, budgeted: &HashSet<CategoryId>, groups: &HashSet<CategoryId>, c: CategoryId) -> Option<CategoryId> {
     let mut fallback = None;
-    for _ in 0..16 {
+    for c in std::iter::once(c).chain(book.category_ancestors(c)) {
         if budgeted.contains(&c) {
             return Some(c);
         }
-        let cat = book.category(c)?;
-        if fallback.is_none() && cat.level >= 1 && groups.contains(&c) {
+        if fallback.is_none() && book.category(c).is_some_and(|cat| cat.level >= 1) && groups.contains(&c) {
             fallback = Some(c);
-        }
-        match cat.parent {
-            Some(p) => c = p,
-            None => break,
         }
     }
     fallback
@@ -357,18 +320,7 @@ fn budget_anchor(book: &Book, budgeted: &HashSet<CategoryId>, groups: &HashSet<C
 
 /// Ancestors (excluding roots) of budgeted categories.
 fn budget_groups(book: &Book, budgeted: &HashSet<CategoryId>) -> HashSet<CategoryId> {
-    let mut groups = HashSet::new();
-    for &b in budgeted {
-        let mut cur = book.category(b).and_then(|c| c.parent);
-        for _ in 0..16 {
-            let Some(p) = cur.and_then(|p| book.category(p)) else { break };
-            if p.level >= 1 {
-                groups.insert(p.id);
-            }
-            cur = p.parent;
-        }
-    }
-    groups
+    budgeted.iter().flat_map(|&b| book.category_ancestors(b)).filter(|&p| book.category(p).is_some_and(|p| p.level >= 1)).collect()
 }
 
 /// Budgeted vs actual for a period of whole months.
