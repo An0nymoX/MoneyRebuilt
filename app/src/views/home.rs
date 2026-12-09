@@ -1,7 +1,5 @@
 //! Overview dashboard.
 
-use std::collections::HashMap;
-
 use chrono::{Datelike, Duration, NaiveDate};
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 use mny_model::report::{self, AccountFilter, PeriodPreset};
@@ -20,21 +18,11 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
     let p = pal(ui);
     let sym = doc.default_sym();
 
-    // Totals per group, in the default currency.
-    let mut by_group: HashMap<AccountGroup, Amount> = HashMap::new();
-    let mut unconverted = 0;
-    // Top-level accounts only: an investment account already includes its cash.
-    for a in book.top_level_accounts() {
-        if a.is_watch_list() {
-            continue;
-        }
-        match book.account_value_default(a.id, doc.as_of) {
-            Some(v) => *by_group.entry(a.kind.group()).or_default() += v,
-            None => unconverted += 1,
-        }
-    }
-    let g = |k| by_group.get(&k).copied().unwrap_or_default();
-    let net_worth: Amount = by_group.values().copied().sum();
+    // Net worth and its subtotals per group, in the default currency.
+    let nw = book.net_worth(doc.as_of);
+    let unconverted = nw.unconverted.len();
+    let g = |k| nw.group(k);
+    let net_worth = nw.total;
     let debts = g(AccountGroup::Credit) + g(AccountGroup::Liabilities);
 
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -187,10 +175,12 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
             section_title(ui, crate::i18n::t("Net worth over time"));
             if book.date_range().is_some() {
                 let period = PeriodPreset::AllDates.period(doc.as_of, book);
-                let series = report::net_worth_series(book, period, book.info.default_currency);
+                let series = report::net_worth_series(book, period);
                 let pts: Vec<(NaiveDate, f64)> = series.iter().map(|(d, a)| (*d, a.to_f64())).collect();
                 charts::balance_line(ui, "home_nw", &pts, fmt, sym, 220.0);
-                ui.label(weak(ui, crate::trf!("Accounts in {sym} only; investments at the price in effect each month.")).size(11.5));
+                ui.label(
+                    weak(ui, crate::i18n::t("Every account in the default currency; investments at the price in effect each month.")).size(11.5),
+                );
             }
         });
     });

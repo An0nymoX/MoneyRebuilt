@@ -124,12 +124,9 @@ fn investments_hold_the_right_shares_and_include_cash() {
 #[test]
 fn net_worth_converts_dollars() {
     let Some((book, exp)) = fixture() else { return };
-    let nw: Amount = book
-        .top_level_accounts()
-        .iter()
-        .filter(|a| !a.is_watch_list())
-        .map(|a| book.account_value_default(a.id, as_of(book)).expect("convertible"))
-        .sum();
+    let nw = book.net_worth(as_of(book));
+    assert!(nw.unconverted.is_empty(), "every account converts");
+    let nw = nw.total;
     let usd_value = book.account_value(USD_INV, as_of(book));
     let want: i64 = exp.balances.iter().filter(|(id, _)| !matches!(**id, PEA | PEA_CASH | USD_INV | USD_CASH | WATCH)).map(|(_, b)| *b).sum::<i64>()
         + book.account_value(PEA, as_of(book)).0

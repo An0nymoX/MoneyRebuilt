@@ -159,6 +159,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action
             });
         }
 
+        let net_worth = book.net_worth(doc.as_of);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for group in AccountGroup::ALL {
                 let accts: Vec<_> =
@@ -166,7 +167,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut AccountsState) -> Option<Action
                 if accts.is_empty() {
                     continue;
                 }
-                let total: Amount = accts.iter().filter(|a| !a.is_watch_list()).filter_map(|a| book.account_value_default(a.id, doc.as_of)).sum();
+                let total = net_worth.group(group);
                 card(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
