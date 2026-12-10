@@ -80,3 +80,13 @@ fn csv_export_uses_locale_separators() {
     // Split lines get one row each.
     assert_eq!(lines.iter().filter(|l| l.contains(";Hyper;")).count(), 2);
 }
+
+#[test]
+fn an_entry_reconciled_in_the_statement_comes_in_cleared() {
+    // Reconciled is reached only by finishing a Reconciliation in this book.
+    let (mut b, chk, _) = book();
+    let qif = "!Type:Bank\nD15/10/2026\nT-12.50\nPBoulangerie\nCX\n^\n";
+    let rows = b.import_preview(chk, exchange::parse(qif, DateOrder::DayMonth).unwrap());
+    assert_eq!(b.import(chk, &rows).unwrap(), 1);
+    assert_eq!(b.transactions()[0].status, Status::Cleared);
+}

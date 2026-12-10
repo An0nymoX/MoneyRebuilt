@@ -421,6 +421,7 @@ pub fn show(ui: &mut Ui, book: &Book, fmt: &Fmt, f: &mut TxnForm, register: Acco
         });
         ui.vertical(|ui| {
             caption(ui, crate::i18n::t("Status"));
+            let reconciled = f.editing.and_then(|id| book.txn(id)).is_some_and(|t| t.status == Status::Reconciled);
             let text = match f.status {
                 Status::Uncleared => crate::i18n::t("Not cleared"),
                 Status::Cleared => crate::i18n::t("Cleared"),
@@ -429,7 +430,10 @@ pub fn show(ui: &mut Ui, book: &Book, fmt: &Fmt, f: &mut TxnForm, register: Acco
             forms::combo(ui, (id, "status"), crate::i18n::t("Status"), text, status_w - 8.0, |ui| {
                 ui.selectable_value(&mut f.status, Status::Uncleared, crate::i18n::t("Not cleared"));
                 ui.selectable_value(&mut f.status, Status::Cleared, crate::i18n::t("Cleared"));
-                ui.selectable_value(&mut f.status, Status::Reconciled, crate::i18n::t("Reconciled"));
+                // Only finishing a Reconciliation marks a transaction Reconciled.
+                if reconciled {
+                    ui.selectable_value(&mut f.status, Status::Reconciled, crate::i18n::t("Reconciled"));
+                }
             });
         });
     });

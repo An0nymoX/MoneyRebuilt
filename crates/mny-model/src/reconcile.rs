@@ -95,7 +95,7 @@ impl Reconciliation {
         }
         let ids: Vec<TxnId> = self.ticked_items(book).map(|t| t.id).collect();
         for &id in &ids {
-            book.set_status(id, Status::Reconciled)?;
+            book.mark_reconciled(id)?;
         }
         Ok(ids.len())
     }
