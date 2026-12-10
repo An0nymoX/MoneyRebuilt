@@ -18,8 +18,6 @@
 
 use mny_jet::Database;
 
-use crate::load;
-use crate::mnysave;
 use crate::{Book, FileInfo};
 
 pub mod codes;
@@ -84,7 +82,7 @@ pub fn open(db: &Database) -> Result<Book, LoadError> {
 
     securities::read(db, &mut book)?;
 
-    let templates = load::load_transactions(db, &mut book)?;
+    let templates = transactions::read(db, &mut book)?;
 
     book.scheduled = scheduled::read(db, &templates)?;
 
@@ -158,7 +156,7 @@ pub fn save(db: &Database, book: &Book) -> Result<Database, MnySaveError> {
 
     securities::write(&mut t.sec, &mut t.sp, &book);
 
-    mnysave::write_transactions(&mut t, &base, &book)?;
+    transactions::write(&mut t, &base, &book)?;
 
     scheduled::write(&mut t.bill, &book);
 
