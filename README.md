@@ -95,7 +95,8 @@ Money's sample file is decrypted, parsed and fully loaded in about 5 ms
 
 ## Build & run
 
-Requires Rust 1.95 or newer.
+The Rust version is pinned in `rust-toolchain.toml`; rustup installs it on the
+first build.
 
 ```sh
 cargo run --release -p moneyrebuilt                  # then File → Open/New, or drag & drop a file
@@ -114,7 +115,9 @@ cargo run --release -p moneyrebuilt -- path\to\file.mny
 ## Testing
 
 ```sh
-cargo test --workspace     # uses Money 2005's sample.mny as template when installed
+git config core.hooksPath .githooks   # once per clone: fmt + clippy before each commit
+cargo test --workspace                             # tests that need no Money install
+cargo test --workspace -- --include-ignored        # also the tests that read Money 2005's sample.mny
 cargo run --release -p mny-fixture                              # writes fixtures/big.mny
 cargo run -p mny-jet --bin mny-dump -- file.mny tables          # MNY_PASSWORD=... for protected files
 cargo run -p mny-model --example summary -- file.mny
@@ -123,6 +126,10 @@ cargo run -p mny-model --example convert -- in.mny out.mrb      # Money file →
 cargo run -p mny-jet --example verify -- file.mny               # integrity check (indexes, page maps)
 cargo run --release -p mny-model --example save_money -- in.mny out.mny   # timed write-back (MNY_TIMING=1)
 ```
+
+Tests that read `C:\Program Files (x86)\Microsoft Money 2005\sample.mny` are
+marked `#[ignore = "needs Money 2005 sample.mny"]`, so a run without Money
+lists them as ignored rather than passed.
 
 The suite checks: rewriting every table of the sample rebuilds all 388 of its
 indexes and passes the integrity check, and the untouched sample passes it

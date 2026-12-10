@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs the checks every change must pass. Enable once per clone:
+#   git config core.hooksPath .githooks
+set -e
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --quiet -- -D warnings

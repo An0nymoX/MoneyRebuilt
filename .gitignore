@@ -6,5 +6,6 @@
 *.mrb
 *.mrb.tmp
 * backups/
-# Local tool settings
-/.claude/
+# Local tool settings; the shared Claude settings (trail hook) are committed
+/.claude/*
+!/.claude/settings.json

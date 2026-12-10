@@ -1,0 +1,5 @@
+# Pinned so a new Rust release can't add clippy warnings mid-task.
+# Upgrade on purpose: bump this, then fix what `cargo clippy` reports.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
