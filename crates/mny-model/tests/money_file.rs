@@ -140,7 +140,7 @@ fn new_rows_get_moneys_bits_from_the_facts_and_keep_the_rest_from_a_typical_row(
     let mut t = TxnInput::new(chk, d(2004, 9, 10), eur(-150));
     t.target = Target::Transfer(livret);
     let entered = book.add_transaction(&t).unwrap();
-    let mirror = book.txn(entered).unwrap().peer.unwrap();
+    let mirror = book.txn(entered).unwrap().other_leg.unwrap();
     let series = book.scheduled()[0].id;
     let edited_template = book.scheduled()[0].template.id;
     book.skip_occurrence(series).unwrap();

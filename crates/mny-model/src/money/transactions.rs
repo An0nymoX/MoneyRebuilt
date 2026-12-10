@@ -69,7 +69,7 @@ pub(super) fn read(db: &Database, book: &mut Book) -> Result<HashMap<i32, Transa
         id: int(r.get("htrn"), 0),
         category: id(r.get("hcat")),
         transfer: id(r.get("hacctLink")),
-        peer: None,
+        other_leg: None,
         amount: money(r.get("amt")),
         memo: text(r.get("mMemo")),
     };
@@ -95,7 +95,8 @@ pub(super) fn read(db: &Database, book: &mut Book) -> Result<HashMap<i32, Transa
             payee: id(r.get("lHpay")),
             category: id(r.get("hcat")),
             transfer: id(r.get("hacctLink")),
-            peer: None,
+            other_leg: None,
+            split_parent: None,
             memo: text(r.get("mMemo")),
             number: check_number(r.get("szId").as_str().unwrap_or("")),
             status: codes::status::decode(int(r.get("cs"), 0)),
@@ -142,9 +143,9 @@ pub(super) fn read(db: &Database, book: &mut Book) -> Result<HashMap<i32, Transa
     Ok(templates)
 }
 
-/// Links the two legs of each transfer (`TRN_XFER`). When one leg is a split
-/// line (loan payments), the line points at the other leg and that leg
-/// points at the split's parent.
+/// Links the two Legs of each Transfer (`TRN_XFER`). When one Leg is a split
+/// line (loan payments), the line's `other_leg` is the other Leg and that
+/// Leg's `split_parent` is the split.
 fn link_transfers(posted: &mut [Transaction], pairs: &[Row]) {
     let mut top: HashMap<i32, usize> = HashMap::new();
     let mut line: HashMap<i32, (usize, usize)> = HashMap::new();
@@ -158,14 +159,14 @@ fn link_transfers(posted: &mut [Transaction], pairs: &[Row]) {
         let (Some(a), Some(b)) = (id(r.get("htrnFrom")), id(r.get("htrnLink"))) else { continue };
         match (top.get(&a), top.get(&b), line.get(&a), line.get(&b)) {
             (Some(&ia), Some(&ib), _, _) => {
-                posted[ia].peer = Some(b);
-                posted[ib].peer = Some(a);
+                posted[ia].other_leg = Some(b);
+                posted[ib].other_leg = Some(a);
             }
             (Some(&it), None, _, Some(&(ip, k))) | (None, Some(&it), Some(&(ip, k)), _) => {
                 let leg = posted[it].id;
                 let parent = posted[ip].id;
-                posted[ip].splits[k].peer = Some(leg);
-                posted[it].peer = Some(parent);
+                posted[ip].splits[k].other_leg = Some(leg);
+                posted[it].split_parent = Some(parent);
             }
             _ => {}
         }
@@ -366,23 +367,26 @@ pub(super) fn write(t: &mut Tables, base: &Book, book: &Book) -> Result<(), MnyS
         let top: HashMap<i32, &Transaction> = book.transactions.iter().map(|x| (x.id, x)).collect();
         let mut pairs: Vec<(i32, i32)> = Vec::new();
         for x in &book.transactions {
-            let Some(peer) = x.peer else { continue };
             if x.transfer.is_none() {
                 continue;
             }
-            let link = match top.get(&peer) {
-                Some(p) if !p.splits.is_empty() => match p.splits.iter().find(|s| s.peer == Some(x.id)) {
+            let link = if let Some(parent) = x.split_parent {
+                // The Mirror leg of a split line: linked to that line.
+                match top.get(&parent).and_then(|p| p.splits.iter().find(|s| s.other_leg == Some(x.id))) {
                     Some(line) => line.id,
                     None => continue,
-                },
-                Some(p) => {
-                    // Plain transfer: emit once, from the created leg.
-                    if !(x.mirror && !p.mirror || x.mirror == p.mirror && x.id > p.id) {
-                        continue;
-                    }
-                    p.id
                 }
-                None => continue,
+            } else {
+                match x.other_leg.and_then(|o| top.get(&o)) {
+                    Some(p) if p.splits.is_empty() => {
+                        // Plain transfer: emit once, from the Mirror leg.
+                        if !(x.mirror && !p.mirror || x.mirror == p.mirror && x.id > p.id) {
+                            continue;
+                        }
+                        p.id
+                    }
+                    _ => continue,
+                }
             };
             pairs.push((x.id, link));
         }

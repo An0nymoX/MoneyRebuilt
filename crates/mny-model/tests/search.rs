@@ -64,7 +64,7 @@ fn hits(fx: &Fx, query: &Query) -> Vec<usize> {
         .into_iter()
         .map(|id| {
             let root = fx.b.editable_root(id).unwrap();
-            let root = if fx.b.txn(root).unwrap().peer == Some(fx.t[3]) { fx.t[3] } else { root };
+            let root = if fx.b.txn(root).unwrap().other_leg == Some(fx.t[3]) { fx.t[3] } else { root };
             fx.t.iter().position(|t| *t == root).unwrap_or_else(|| panic!("unexpected hit {id}"))
         })
         .collect();

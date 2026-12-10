@@ -46,8 +46,8 @@ fn transfer_legs_stay_in_sync() {
     let mut t = TxnInput::new(chk, d(2026, 1, 10), eur(-200));
     t.target = Target::Transfer(sav);
     let id = b.add_transaction(&t).unwrap();
-    let leg = b.txn(id).unwrap().peer.unwrap();
-    assert_eq!(b.txn(leg).unwrap().peer, Some(id));
+    let leg = b.txn(id).unwrap().other_leg.unwrap();
+    assert_eq!(b.txn(leg).unwrap().other_leg, Some(id));
     assert_eq!((b.balance(chk), b.balance(sav)), (eur(800), eur(700)));
 
     // Edit the amount from the savings side: both legs follow, ids kept.
@@ -97,8 +97,8 @@ fn split_with_a_transfer_line() {
     let id = b.add_transaction(&t).unwrap();
     let p = b.txn(id).unwrap();
     assert_eq!(p.amount, eur(-320), "parent total = sum of lines");
-    let leg = p.splits[0].peer.unwrap();
-    assert_eq!(b.txn(leg).unwrap().peer, Some(id));
+    let leg = p.splits[0].other_leg.unwrap();
+    assert_eq!(b.txn(leg).unwrap().split_parent, Some(id));
     assert_eq!(b.editable_root(leg), Some(id), "the leg is edited through its parent");
     assert_eq!((b.balance(chk), b.balance(sav)), (eur(680), eur(800)));
     // Interest counts as spending; the transfer line does not.
@@ -320,7 +320,7 @@ fn investments_trades_and_prices() {
     assert!(open_positions(&b, pea, d(2026, 2, 1)).is_empty());
     assert_eq!(b.balance(cash), eur(410 + 680 - 2));
     // Deleting a trade from the cash side removes both legs.
-    b.delete_transaction(b.txn(id).unwrap().peer.unwrap()).unwrap();
+    b.delete_transaction(b.txn(id).unwrap().other_leg.unwrap()).unwrap();
     assert!(b.txn(id).is_none());
 }
 
@@ -339,7 +339,7 @@ fn native_file_round_trip_plain_and_encrypted() {
     let back = store::load(&plain, None).unwrap();
     assert_eq!(back.balance(chk), b.balance(chk));
     assert_eq!(back.transactions().len(), 2);
-    assert_eq!(back.txn(back.transactions()[0].peer.unwrap()).unwrap().peer, Some(back.transactions()[0].id));
+    assert_eq!(back.txn(back.transactions()[0].other_leg.unwrap()).unwrap().other_leg, Some(back.transactions()[0].id));
 
     let secret = dir.join("secret.mrb");
     store::save(&b, &secret, Some("hunter2")).unwrap();

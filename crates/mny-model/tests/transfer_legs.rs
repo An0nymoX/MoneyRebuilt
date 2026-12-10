@@ -111,7 +111,7 @@ fn a_trade_is_an_investment_and_its_cash_movement_the_mirror_leg() {
     let trade = b.txn(id).unwrap();
     assert!(trade.is_investment());
     assert_eq!(trade.leg(), Some(Leg::Entered));
-    let cash_leg = b.txn(trade.peer.unwrap()).unwrap();
+    let cash_leg = b.txn(trade.other_leg.unwrap()).unwrap();
     assert!(!cash_leg.is_investment());
     assert_eq!((cash_leg.account, cash_leg.leg()), (cash, Some(Leg::Mirror)));
     assert_eq!(legs(&b), (vec![chk, pea], vec![cash, cash]));

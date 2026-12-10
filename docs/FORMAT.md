@@ -365,6 +365,13 @@ on accounts and transactions and `status` on Scheduled transactions; when
 such a file opens, `mirror` and `watch_list` are derived once from `flags`,
 and both old fields are dropped.
 
+The two Legs of a Transfer point at each other through `other_leg`. For a
+split's transfer line, the line's `other_leg` is its Mirror leg, and that
+Leg's `split_parent` is the split. Files written before these links were
+named carry one `peer` field instead, on transactions and split lines; when
+such a file opens, a transaction's `peer` becomes `split_parent` when a line
+of that transaction links back to it, and `other_leg` otherwise.
+
 ## 6. Not yet covered
 * Older (pre-CryptoAPI, `flags & 6 == 0`) MSISAM encryption used by early
   Money versions.

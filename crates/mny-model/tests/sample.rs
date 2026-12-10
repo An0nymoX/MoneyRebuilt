@@ -142,12 +142,12 @@ fn budgets_include_scheduled_bills() {
 fn transfers_are_linked_to_their_other_leg() {
     let book = sample_book();
     for t in book.transactions().iter().filter(|t| t.transfer.is_some()) {
-        let peer = t.peer.and_then(|p| book.txn(p)).unwrap_or_else(|| panic!("transfer {} has no peer", t.id));
-        assert!(peer.peer == Some(t.id) || peer.splits.iter().any(|s| s.peer == Some(t.id)), "peer of {} links back", t.id);
+        let other = t.other_leg.or(t.split_parent).and_then(|p| book.txn(p)).unwrap_or_else(|| panic!("transfer {} has no other leg", t.id));
+        assert!(other.other_leg == Some(t.id) || other.splits.iter().any(|s| s.other_leg == Some(t.id)), "other leg of {} links back", t.id);
     }
     // Loan payment: the transfer line of a split points at the loan-side leg.
     let lines = book.transactions().iter().flat_map(|t| &t.splits).filter(|s| s.transfer.is_some()).count();
-    let linked = book.transactions().iter().flat_map(|t| &t.splits).filter(|s| s.peer.is_some()).count();
+    let linked = book.transactions().iter().flat_map(|t| &t.splits).filter(|s| s.other_leg.is_some()).count();
     assert_eq!(lines, linked);
 }
 

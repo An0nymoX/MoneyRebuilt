@@ -196,9 +196,11 @@ pub struct Split {
     pub id: TxnId,
     pub category: Option<CategoryId>,
     pub transfer: Option<AccountId>,
-    /// The other leg of a transfer line (a transaction in `transfer`).
-    #[serde(default)]
-    pub peer: Option<TxnId>,
+    /// The other **Leg** of a transfer line: its Mirror leg, a transaction
+    /// in `transfer` whose `split_parent` is this line's transaction.
+    /// Files written before it was named call it `peer`.
+    #[serde(default, alias = "peer")]
+    pub other_leg: Option<TxnId>,
     pub amount: Amount,
     pub memo: String,
 }
@@ -257,10 +259,15 @@ pub struct Transaction {
     pub category: Option<CategoryId>,
     /// Other side of a transfer.
     pub transfer: Option<AccountId>,
-    /// Linked transaction: the other leg of a transfer, or — for the leg of
-    /// a split line — the split's parent transaction.
+    /// The other **Leg** of this Transfer, when both Legs are transactions.
     #[serde(default)]
-    pub peer: Option<TxnId>,
+    pub other_leg: Option<TxnId>,
+    /// For the Mirror leg of a split's transfer line: the split transaction
+    /// whose line this Leg mirrors (that line's `other_leg` is this one).
+    /// Files written before these links were named store both this and
+    /// `other_leg` as `peer`; `store` tells them apart on load.
+    #[serde(default)]
+    pub split_parent: Option<TxnId>,
     pub memo: String,
     pub number: String,
     pub status: Status,
