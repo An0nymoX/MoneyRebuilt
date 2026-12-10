@@ -47,15 +47,6 @@ pub(crate) fn load_file_info(db: &Database, book: &mut Book) -> Result<(), LoadE
     Ok(())
 }
 
-pub(crate) fn load_payees(db: &Database, book: &mut Book) -> Result<(), LoadError> {
-    book.payees = rows(db, "PAY")?
-        .iter()
-        .filter_map(|r| Some(Payee { id: id(r.get("hpay"))?, name: text(r.get("szFull")), hidden: r.get("fHidden").as_bool() }))
-        .collect();
-    book.payees.sort_by_key(|p| p.name.to_lowercase());
-    Ok(())
-}
-
 /// Securities (`SEC`), their prices (`SP`) and exchange rates (`CRNC_EXCHG`).
 pub(crate) fn load_securities(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     book.securities = rows(db, "SEC")?
@@ -86,54 +77,6 @@ pub(crate) fn load_securities(db: &Database, book: &mut Book) -> Result<(), Load
             *e = (d, rate);
         }
     }
-    Ok(())
-}
-
-pub(crate) fn load_categories(db: &Database, book: &mut Book) -> Result<(), LoadError> {
-    struct Raw {
-        id: i32,
-        name: String,
-        parent: Option<i32>,
-        level: i32,
-        hidden: bool,
-        tax: bool,
-    }
-    let raw: Vec<Raw> = rows(db, "CAT")?
-        .iter()
-        .filter_map(|r| {
-            Some(Raw {
-                id: id(r.get("hcat"))?,
-                name: text(r.get("szFull")),
-                parent: id(r.get("hcatParent")),
-                level: int(r.get("nLevel"), 0),
-                hidden: r.get("fHidden").as_bool(),
-                tax: r.get("fTax").as_bool(),
-            })
-        })
-        .collect();
-
-    // Roots (level 0) are INCOME and EXPENSE. Identify income by name in the
-    // common localisations, falling back to the lower handle.
-    let mut roots: Vec<&Raw> = raw.iter().filter(|c| c.level == 0).collect();
-    roots.sort_by_key(|c| c.id);
-    const INCOME_NAMES: [&str; 6] = ["INCOME", "REVENUS", "EINNAHMEN", "INGRESOS", "ENTRATE", "INKOMSTEN"];
-    let income_root = roots.iter().find(|c| INCOME_NAMES.iter().any(|n| c.name.to_uppercase().starts_with(n))).or(roots.first()).map(|c| c.id);
-
-    // Every category starts as an expense; the repair gives each the kind of
-    // the root it hangs under (orphans go under the expense root).
-    book.categories = raw
-        .iter()
-        .map(|c| Category {
-            id: c.id,
-            name: c.name.clone(),
-            parent: c.parent,
-            level: c.level,
-            kind: if Some(c.id) == income_root { CategoryKind::Income } else { CategoryKind::Expense },
-            hidden: c.hidden,
-            tax_related: c.tax,
-        })
-        .collect();
-    crate::category_tree::repair(&mut book.categories);
     Ok(())
 }
 
