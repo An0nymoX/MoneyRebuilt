@@ -94,17 +94,18 @@ fn a_damaged_category_tree_is_repaired_when_the_file_opens() {
     let below = b.add_category(c, "Sous B").unwrap();
     let orphan = b.add_category(income, "Orpheline").unwrap();
     let orphan_child = b.add_category(orphan, "Enfant").unwrap();
-    // Damage the tree: A and B are each other's parent, and the orphan's
-    // parent does not exist.
-    for cat in &mut b.categories {
-        if cat.id == a {
-            cat.parent = Some(c);
-        } else if cat.id == orphan {
-            cat.parent = Some(9_999);
+    // Damage the tree in the file: A and B are each other's parent, and the
+    // orphan's parent does not exist.
+    let mut file: serde_json::Value = serde_json::from_slice(&store::to_bytes(&b, None).unwrap()).unwrap();
+    for cat in file["book"]["categories"].as_array_mut().unwrap() {
+        if cat["id"] == a {
+            cat["parent"] = c.into();
+        } else if cat["id"] == orphan {
+            cat["parent"] = 9_999.into();
         }
     }
 
-    let opened = store::from_bytes(&store::to_bytes(&b, None).unwrap(), None).unwrap();
+    let opened = store::from_bytes(&serde_json::to_vec(&file).unwrap(), None).unwrap();
 
     // The cycle is broken: every category in it reaches the expense root.
     for id in [a, c, below] {
@@ -163,7 +164,7 @@ fn a_native_file_in_the_old_shape_opens_with_its_transfers_investments_and_watch
     let sav = b.add_account(&AccountInput::new("Livret A", AccountKind::Bank)).unwrap();
     let pea = b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
     let watch = b.add_account(&AccountInput::new("À suivre", AccountKind::Investment)).unwrap();
-    b.accounts.iter_mut().find(|a| a.id == watch).unwrap().watch_list = true;
+    b.set_watch_list(watch, true).unwrap();
     let mut t = TxnInput::new(chk, day, Amount::from_units(-200));
     t.target = Target::Transfer(sav);
     let transfer = b.add_transaction(&t).unwrap();
@@ -256,4 +257,29 @@ fn a_native_file_with_peer_links_opens_with_its_legs() {
     assert_eq!(opened.txn(line_mirror).unwrap().split_parent, Some(split));
     assert_eq!(opened.txn(line_mirror).unwrap().other_leg, None);
     assert_eq!(opened.transactions(), b.transactions());
+}
+
+/// A native file saved before Book's fields went private (#26), with every
+/// kind of entity: accounts (one a watch list, one in dollars), a rate,
+/// transactions (a Transfer, a split), a security with prices and a trade,
+/// a Scheduled transaction and a budget.
+const BEFORE_PRIVATE_FIELDS: &[u8] = include_bytes!("fixtures/before-private-fields.json");
+
+#[test]
+fn a_native_file_saved_before_the_fields_went_private_opens_and_saves_identically() {
+    use serde_json::Value;
+    let opened = store::from_bytes(BEFORE_PRIVATE_FIELDS, None).unwrap();
+
+    // Every lookup by id finds its entity.
+    for t in opened.transactions() {
+        assert_eq!(opened.txn(t.id), Some(t));
+    }
+    for a in opened.accounts() {
+        assert_eq!(opened.account(a.id), Some(a));
+    }
+    assert_eq!(opened.rates().len(), 1);
+    assert!(opened.accounts().iter().any(|a| a.is_watch_list()));
+
+    let book = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap()["book"].take();
+    assert_eq!(book(&store::to_bytes(&opened, None).unwrap()), book(BEFORE_PRIVATE_FIELDS));
 }

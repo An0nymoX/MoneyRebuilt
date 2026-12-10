@@ -59,9 +59,9 @@ fn securities_prices_and_file_info_are_saved_and_open_again() {
     let named = |b: &mny_model::Book, id| b.securities().iter().find(|s| s.id == id).map(|s| (s.name.clone(), s.symbol.clone()));
     assert_eq!(named(&reread, sec), Some(("Titre renommé".into(), "REN".into())));
     assert_eq!(named(&reread, new), Some(("Nouveau titre".into(), "NEW".into())));
-    assert_eq!(reread.prices.get(&new), Some(&vec![(day, 42.5)]));
-    assert_eq!(reread.info, book.info);
-    assert_eq!(reread.rates, book.rates);
+    assert_eq!(reread.prices().get(&new), Some(&vec![(day, 42.5)]));
+    assert_eq!(reread.info(), book.info());
+    assert_eq!(reread.rates(), book.rates());
 }
 
 #[test]

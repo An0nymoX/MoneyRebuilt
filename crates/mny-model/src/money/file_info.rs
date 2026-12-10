@@ -8,13 +8,13 @@ use mny_jet::Database;
 
 use super::LoadError;
 use super::rows::{date, id, read_table, text};
-use crate::{Book, Currency, FileInfo};
+use crate::{Currency, FileInfo, Parts};
 
 /// Reads the file info, the currencies and the latest exchange rate of each
-/// currency pair into `book`.
-pub(super) fn read(db: &Database, book: &mut Book) -> Result<(), LoadError> {
+/// currency pair into `parts`.
+pub(super) fn read(db: &Database, parts: &mut Parts) -> Result<(), LoadError> {
     if let Some(r) = read_table(db, "DHD")?.first() {
-        book.info = FileInfo {
+        parts.info = FileInfo {
             default_currency: id(r.get("hcrncDef")),
             lcid: r.get("lcid").as_i32(),
             active_budget: None,
@@ -22,7 +22,7 @@ pub(super) fn read(db: &Database, book: &mut Book) -> Result<(), LoadError> {
         };
     }
 
-    book.currencies = read_table(db, "CRNC")?
+    parts.currencies = read_table(db, "CRNC")?
         .iter()
         .filter_map(|r| {
             Some(Currency {
@@ -44,7 +44,7 @@ pub(super) fn read(db: &Database, book: &mut Book) -> Result<(), LoadError> {
         }
         let (from, to, rate) = if r.get("fReversed").as_bool() { (to, from, rate) } else { (from, to, rate) };
         let d = date(r.get("dt")).unwrap_or(NaiveDate::MIN);
-        let e = book.rates.entry((from, to)).or_insert((d, rate));
+        let e = parts.rates.entry((from, to)).or_insert((d, rate));
         if d >= e.0 {
             *e = (d, rate);
         }

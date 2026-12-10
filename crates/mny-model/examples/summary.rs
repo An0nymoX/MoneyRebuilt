@@ -19,13 +19,13 @@ fn main() {
     println!(
         "loaded in {:.1} ms: {} accounts, {} transactions, {} categories, {} payees, {} scheduled, {} budgets (skipped {})",
         t0.elapsed().as_secs_f64() * 1e3,
-        book.accounts.len(),
-        book.transactions.len(),
-        book.categories.len(),
-        book.payees.len(),
-        book.scheduled.len(),
-        book.budgets.len(),
-        book.skipped
+        book.accounts().len(),
+        book.transactions().len(),
+        book.categories().len(),
+        book.payees().len(),
+        book.scheduled().len(),
+        book.budgets().len(),
+        book.skipped()
     );
     for a in book.accounts_sorted() {
         let cur = book.account_currency(a.id).map_or("", |c| c.symbol());

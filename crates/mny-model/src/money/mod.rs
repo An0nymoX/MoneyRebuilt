@@ -32,7 +32,7 @@
 
 use mny_jet::Database;
 
-use crate::{Book, FileInfo};
+use crate::{Book, FileInfo, Parts};
 
 pub mod codes;
 
@@ -85,26 +85,25 @@ pub fn open(db: &Database) -> Result<Book, LoadError> {
             return Err(LoadError::MissingTable(t));
         }
     }
-    let mut book = Book::default();
+    let mut parts = Parts::default();
 
-    file_info::read(db, &mut book)?;
+    file_info::read(db, &mut parts)?;
 
-    book.accounts = accounts::read(db)?;
+    parts.accounts = accounts::read(db)?;
 
-    book.categories = categories::read(db)?;
+    parts.categories = categories::read(db)?;
 
-    book.payees = payees::read(db)?;
+    parts.payees = payees::read(db)?;
 
-    securities::read(db, &mut book)?;
+    securities::read(db, &mut parts)?;
 
-    let templates = transactions::read(db, &mut book)?;
+    let templates = transactions::read(db, &mut parts)?;
 
-    book.scheduled = scheduled::read(db, &templates)?;
+    parts.scheduled = scheduled::read(db, &templates)?;
 
-    book.budgets = budgets::read(db)?;
+    parts.budgets = budgets::read(db)?;
 
-    book.reindex();
-    Ok(book)
+    Ok(Book::from_parts(parts))
 }
 
 /// The tables a save rebuilds.

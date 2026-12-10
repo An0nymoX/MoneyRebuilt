@@ -147,7 +147,7 @@ pub(super) fn assign_ids(book: &Book, t: &Tables, c: &Counters) -> Book {
         .flat_map(|x| std::iter::once(x.id).chain(x.splits.iter().map(|s| s.id)));
     let txns = fresh(txn_ids, &known(&t.trn, "htrn"), start(objt::TRN, Some(&t.trn), "htrn"));
 
-    let mut b = book.clone();
+    let mut b = book.clone().into_parts();
     for a in &mut b.accounts {
         remap(&accts, &mut a.id);
         remap_opt(&accts, &mut a.related);
@@ -203,6 +203,5 @@ pub(super) fn assign_ids(book: &Book, t: &Tables, c: &Counters) -> Book {
         }
     }
     remap_opt(&bgts, &mut b.info.active_budget);
-    b.reindex();
-    b
+    Book::from_parts(b)
 }

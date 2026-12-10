@@ -235,10 +235,9 @@ pub fn open_bytes(data: &[u8], password: Option<&str>) -> Result<(Book, Option<S
     }
     let mut raw = file.book;
     upgrade_old_shape(&mut raw);
-    let mut book: Book = serde_json::from_value(raw).map_err(|e| StoreError::Format(e.to_string()))?;
-    crate::category_tree::repair(&mut book.categories);
-    book.reindex();
-    Ok((book, sealer))
+    let mut parts: crate::Parts = serde_json::from_value(raw).map_err(|e| StoreError::Format(e.to_string()))?;
+    crate::category_tree::repair(&mut parts.categories);
+    Ok((Book::from_parts(parts), sealer))
 }
 
 pub fn is_encrypted(path: &Path) -> std::io::Result<bool> {

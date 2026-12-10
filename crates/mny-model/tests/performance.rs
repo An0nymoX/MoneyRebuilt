@@ -131,7 +131,7 @@ fn foreign_positions_and_stale_files() {
     // No dollar rate: counted without conversion, and said so.
     let t = totals(&b, &ps);
     assert_eq!((t.unconverted, t.value), (1, u(1500)));
-    b.rates.insert((2, 1), (d(2024, 1, 2), 0.9));
+    b.set_rate(2, 1, d(2024, 1, 2), 0.9).unwrap();
     let t = totals(&b, &ps);
     assert_eq!((t.unconverted, t.value, t.unrealized), (0, u(1350), u(450)));
     // A file whose last entry is older than its latest quote is valued

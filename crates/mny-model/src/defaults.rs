@@ -50,7 +50,7 @@ impl Book {
     /// categories and the default currency (French → EUR, else USD).
     pub fn new_empty(lcid: i32) -> Book {
         let french = lcid & 0x3FF == 0x0C;
-        let mut book = Book::default();
+        let mut book = Parts::default();
         let currencies = [
             ("Euro", "EUR", "€"),
             ("US dollar", "USD", "$"),
@@ -97,8 +97,7 @@ impl Book {
             }
         }
         book.next_txn_id = 1;
-        book.reindex();
-        book
+        Book::from_parts(book)
     }
 
     /// Suffix Money gives an investment account's cash account.
