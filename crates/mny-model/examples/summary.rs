@@ -1,14 +1,15 @@
 //! Prints account balances and a few report figures for a .mny file.
 //! Usage: cargo run -p mny-model --example summary -- FILE   (password: env MNY_PASSWORD)
 
+use mny_model::CategoryKind;
 use mny_model::report::{AccountFilter, Period, by_category, monthly_cash_flow};
-use mny_model::{Book, CategoryKind};
 
 fn main() {
     let path = std::env::args().nth(1).expect("usage: summary FILE");
     let pw = std::env::var("MNY_PASSWORD").ok();
     let t0 = std::time::Instant::now();
-    let book = match Book::open(&path, pw.as_deref()) {
+    let opened = mny_jet::Database::open(&path, pw.as_deref()).map_err(mny_model::LoadError::from);
+    let book = match opened.and_then(|db| mny_model::money::open(&db)) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: {e}");

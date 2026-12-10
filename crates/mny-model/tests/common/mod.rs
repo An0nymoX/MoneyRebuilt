@@ -16,7 +16,7 @@ pub fn sample_db() -> mny_jet::Database {
 
 /// The sample file, opened as a Book.
 pub fn sample_book() -> Book {
-    Book::open(SAMPLE, None).expect("Money 2005's sample.mny opens without a password")
+    mny_model::money::open(&sample_db()).expect("Money 2005's sample.mny opens")
 }
 
 pub fn d(y: i32, m: u32, dd: u32) -> NaiveDate {

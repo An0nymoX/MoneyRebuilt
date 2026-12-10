@@ -810,7 +810,7 @@ fn edit_a_money_file_in_place() {
     // The Money file itself now holds the payment, and is structurally sound.
     let db = mny_jet::Database::open(&path, None).unwrap();
     assert!(db.verify().unwrap().is_empty());
-    let book = Book::from_database(&db).unwrap();
+    let book = mny_model::money::open(&db).unwrap();
     let t = book.transactions().iter().find(|t| book.payee_name(t.payee) == "Écrit par MoneyRebuilt").expect("payment written");
     assert_eq!(t.amount, Amount(-421_000));
     assert_eq!(t.account, 2);

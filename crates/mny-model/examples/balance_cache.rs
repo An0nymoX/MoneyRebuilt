@@ -7,8 +7,8 @@
 fn main() {
     let path = std::env::args().nth(1).expect("path");
     let db = mny_jet::Database::open(&path, std::env::var("MNY_PASSWORD").ok().as_deref()).expect("open");
-    let book = mny_model::Book::from_database(&db).expect("load");
-    let problems = mny_model::mnysave::balance_cache_mismatches(&db, &book).expect("check");
+    let book = mny_model::money::open(&db).expect("load");
+    let problems = mny_model::money::balance_cache_mismatches(&db, &book).expect("check");
     for p in &problems {
         println!("{p}");
     }
