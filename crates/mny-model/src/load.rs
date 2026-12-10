@@ -21,65 +21,6 @@ pub(crate) fn check_number(raw: &str) -> String {
     }
 }
 
-/// File info (`DHD`) and currencies (`CRNC`).
-pub(crate) fn load_file_info(db: &Database, book: &mut Book) -> Result<(), LoadError> {
-    if let Some(r) = rows(db, "DHD")?.first() {
-        book.info = FileInfo {
-            default_currency: id(r.get("hcrncDef")),
-            lcid: r.get("lcid").as_i32(),
-            active_budget: None,
-            money_file: r.get("mguidFile").as_str().map(|s| s.trim().to_uppercase()),
-        };
-    }
-
-    book.currencies = rows(db, "CRNC")?
-        .iter()
-        .filter_map(|r| {
-            Some(Currency {
-                id: id(r.get("hcrnc"))?,
-                name: text(r.get("szName")),
-                iso: text(r.get("szIsoCode")),
-                hidden: r.get("fHidden").as_bool(),
-                stored_symbol: r.get("rgbFormat").as_bytes().map(Currency::symbol_from_format).unwrap_or_default(),
-            })
-        })
-        .collect();
-    Ok(())
-}
-
-/// Securities (`SEC`), their prices (`SP`) and exchange rates (`CRNC_EXCHG`).
-pub(crate) fn load_securities(db: &Database, book: &mut Book) -> Result<(), LoadError> {
-    book.securities = rows(db, "SEC")?
-        .iter()
-        .filter_map(|r| Some(Security { id: id(r.get("hsec"))?, name: text(r.get("szFull")), symbol: text(r.get("szSymbol")) }))
-        .collect();
-    for r in rows(db, "SP")? {
-        let (Some(sec), Some(d), Some(p)) = (id(r.get("hsec")), date(r.get("dt")), r.get("dPrice").as_f64()) else {
-            continue;
-        };
-        book.prices.entry(sec).or_default().push((d, p));
-    }
-    for v in book.prices.values_mut() {
-        v.sort_by_key(|(d, _)| *d);
-    }
-
-    for r in rows(db, "CRNC_EXCHG")? {
-        let (Some(from), Some(to), Some(rate)) = (id(r.get("hcrncFrom")), id(r.get("hcrncTo")), r.get("rate").as_f64()) else {
-            continue;
-        };
-        if rate <= 0.0 {
-            continue;
-        }
-        let (from, to, rate) = if r.get("fReversed").as_bool() { (to, from, rate) } else { (from, to, rate) };
-        let d = date(r.get("dt")).unwrap_or(NaiveDate::MIN);
-        let e = book.rates.entry((from, to)).or_insert((d, rate));
-        if d >= e.0 {
-            *e = (d, rate);
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn load_transactions(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     let known_accounts: std::collections::HashSet<i32> = book.accounts.iter().map(|a| a.id).collect();
 
@@ -248,47 +189,6 @@ fn link_transfers(posted: &mut [Transaction], pairs: &[Row]) {
             _ => {}
         }
     }
-}
-
-pub(crate) fn load_budgets(db: &Database, book: &mut Book) -> Result<(), LoadError> {
-    let mut items: HashMap<i32, Vec<BudgetItem>> = HashMap::new();
-    for r in rows(db, "BGT_ITM")? {
-        let Some(b) = id(r.get("hbgt")) else { continue };
-        let mut monthly = [None; 12];
-        for (m, slot) in monthly.iter_mut().enumerate() {
-            let v = r.get(&format!("amt{}", m + 1));
-            if !v.is_null() {
-                *slot = Some(money(v));
-            }
-        }
-        items.entry(b).or_default().push(BudgetItem {
-            category: id(r.get("hcat")),
-            name: text(r.get("szFull")),
-            frequency: Frequency { code: int(r.get("frq"), 3), count: r.get("cFrqInst").as_f64().unwrap_or(1.0) },
-            amount_per_period: money(r.get("amtPerFrq")),
-            monthly,
-        });
-    }
-    book.budgets = rows(db, "BGT")?
-        .iter()
-        .filter_map(|r| {
-            let bid = id(r.get("hbgt"))?;
-            let mut name = text(r.get("szFull"));
-            if name.chars().any(|c| c.is_control()) {
-                name.clear();
-            }
-            Some(Budget {
-                id: bid,
-                name,
-                start: date(r.get("dtStart")),
-                end: date(r.get("dtEnd")),
-                modified: date(r.get("dtSerial")),
-                simple: r.get("fSimple").as_bool(),
-                items: items.remove(&bid).unwrap_or_default(),
-            })
-        })
-        .collect();
-    Ok(())
 }
 
 #[cfg(test)]
