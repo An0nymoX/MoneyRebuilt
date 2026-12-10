@@ -14,7 +14,23 @@ use super::rows::{
     date, id, int, keep_order, money, put, put_date, put_f64, put_id, put_int, put_money, put_text, read_table, stamp_new, text, touch,
 };
 use super::{LoadError, MnySaveError, Tables};
-use crate::{Amount, Book, Scheduled, Split, Trade, Transaction, grftt};
+use crate::{Amount, Book, Scheduled, Split, Trade, Transaction};
+
+/// `TRN.grftt`, a bit set of the row's kind. The model keeps none of it: the
+/// bits MoneyRebuilt manages are derived from its facts on save, the others
+/// are kept from the row.
+mod grftt {
+    pub const TRANSFER: u32 = 0x02;
+    /// The Mirror leg of a Transfer.
+    pub const TRANSFER_TO: u32 = 0x04;
+    pub const INVESTMENT: u32 = 0x10;
+    pub const SPLIT_PARENT: u32 = 0x20;
+    pub const SPLIT_CHILD: u32 = 0x40;
+    /// Loan-payment *pattern* created by the loan wizard: its parent has no
+    /// account, it mirrors the scheduled payment, and it is never posted.
+    pub const LOAN_PATTERN: u32 = 0x4000;
+    pub const SCHEDULED: u32 = 0x20_0000;
+}
 
 // ---- reading ------------------------------------------------------------------
 
@@ -85,7 +101,7 @@ pub(super) fn read(db: &Database, book: &mut Book) -> Result<HashMap<i32, Transa
             status: codes::status::decode(int(r.get("cs"), 0)),
             splits,
             security: id(r.get("hsec")),
-            flags: int(r.get("grftt"), 0) as u32,
+            mirror: int(r.get("grftt"), 0) as u32 & grftt::TRANSFER_TO != 0,
         }
     };
 
@@ -177,6 +193,27 @@ fn check_number_raw(n: &str) -> String {
 /// `grftt` bits MoneyRebuilt manages; the others are kept from the row.
 const MANAGED_FLAGS: u32 = grftt::TRANSFER | grftt::TRANSFER_TO | grftt::INVESTMENT | grftt::SPLIT_PARENT | grftt::SPLIT_CHILD | grftt::SCHEDULED;
 
+/// The managed `grftt` bits of a transaction row, from the model's facts.
+fn managed_bits(x: &Transaction, scheduled: bool) -> u32 {
+    let mut bits = 0;
+    if x.transfer.is_some() {
+        bits |= grftt::TRANSFER;
+        if x.mirror {
+            bits |= grftt::TRANSFER_TO;
+        }
+    }
+    if x.is_investment() {
+        bits |= grftt::INVESTMENT;
+    }
+    if !x.splits.is_empty() {
+        bits |= grftt::SPLIT_PARENT;
+    }
+    if scheduled {
+        bits |= grftt::SCHEDULED;
+    }
+    bits
+}
+
 pub(super) fn write(t: &mut Tables, base: &Book, book: &Book) -> Result<(), MnySaveError> {
     // Rows of the original file MoneyRebuilt models (posted transactions,
     // their split lines, bill templates); everything else is kept.
@@ -210,13 +247,7 @@ pub(super) fn write(t: &mut Tables, base: &Book, book: &Book) -> Result<(), MnyS
 
     let mut emit = |x: &Transaction, scheduled: Option<&Scheduled>| -> Result<(), MnySaveError> {
         let original = by_id.get(&x.id).cloned();
-        let mut flags = x.flags;
-        if scheduled.is_some() {
-            flags |= grftt::SCHEDULED;
-        }
-        if !x.splits.is_empty() {
-            flags |= grftt::SPLIT_PARENT;
-        }
+        let flags = managed_bits(x, scheduled.is_some());
         let mut row = original.clone().unwrap_or_else(|| template_for(flags));
         if original.is_none() {
             put(tt, &mut row, "htrn", Value::Long(x.id));
@@ -346,9 +377,7 @@ pub(super) fn write(t: &mut Tables, base: &Book, book: &Book) -> Result<(), MnyS
                 },
                 Some(p) => {
                     // Plain transfer: emit once, from the created leg.
-                    let x_to = x.flags & grftt::TRANSFER_TO != 0;
-                    let p_to = p.flags & grftt::TRANSFER_TO != 0;
-                    if !(x_to && !p_to || x_to == p_to && x.id > p.id) {
+                    if !(x.mirror && !p.mirror || x.mirror == p.mirror && x.id > p.id) {
                         continue;
                     }
                     p.id

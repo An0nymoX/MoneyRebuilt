@@ -356,6 +356,15 @@ encrypted with AES-256-GCM under an Argon2id key. Saves are atomic
 removed, the backups the old key opens are rewritten with the new one;
 backups sealed with an even older password are left as they are.
 
+The model keeps none of Money's raw bits (ADR-0001): a transaction is an
+investment when it has a `trade`, a Transfer leg has `mirror` (`true` for
+the Mirror leg, Money's `grftt & 0x04`), an account has `watch_list`
+(`grfFlags & 0x200`), and Scheduled transactions have no `status` (`BILL.st`
+is kept from the Money row). Files written before this change carry `flags`
+on accounts and transactions and `status` on Scheduled transactions; when
+such a file opens, `mirror` and `watch_list` are derived once from `flags`,
+and both old fields are dropped.
+
 ## 6. Not yet covered
 * Older (pre-CryptoAPI, `flags & 6 == 0`) MSISAM encryption used by early
   Money versions.

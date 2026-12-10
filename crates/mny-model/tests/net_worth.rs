@@ -66,7 +66,7 @@ fn investments_count_positions_and_cash_watch_lists_nothing_and_foreign_accounts
 
     // A watch list following the same security counts nothing.
     let watch = b.add_account(&AccountInput::new("À suivre", AccountKind::Investment)).unwrap();
-    b.accounts.iter_mut().find(|a| a.id == watch).unwrap().flags |= 0x200;
+    b.accounts.iter_mut().find(|a| a.id == watch).unwrap().watch_list = true;
 
     // A savings account in dollars, at 1 USD = 0.9 EUR.
     let mut usd = AccountInput::new("Savings", AccountKind::Bank);

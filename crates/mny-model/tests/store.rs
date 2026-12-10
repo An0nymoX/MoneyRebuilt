@@ -118,3 +118,88 @@ fn a_damaged_category_tree_is_repaired_when_the_file_opens() {
     assert_eq!(opened.category_path(orphan_child), "Orpheline : Enfant");
     assert_eq!(opened.top_category(orphan_child), Some(orphan));
 }
+
+/// Rewrites a file in the shape native files had before ADR-0001: Money's
+/// raw bits in `flags` (accounts, transactions) and `status` (Scheduled
+/// transactions) instead of the facts the model now keeps.
+fn old_shape(book: &Book) -> Vec<u8> {
+    use serde_json::{Value, json};
+    let mut file: Value = serde_json::from_slice(&store::to_bytes(book, None).unwrap()).unwrap();
+    let book = &mut file["book"];
+    let txn_flags = |t: &mut Value| {
+        let o = t.as_object_mut().unwrap();
+        let mirror = o.remove("mirror").unwrap().as_bool().unwrap();
+        let mut flags = 0u32;
+        if !o["transfer"].is_null() {
+            flags |= 0x02 | if mirror { 0x04 } else { 0 };
+        }
+        if !o["trade"].is_null() {
+            flags |= 0x10;
+        }
+        if !o["splits"].as_array().unwrap().is_empty() {
+            flags |= 0x20;
+        }
+        o.insert("flags".into(), json!(flags));
+    };
+    book["transactions"].as_array_mut().unwrap().iter_mut().for_each(txn_flags);
+    for s in book["scheduled"].as_array_mut().unwrap() {
+        txn_flags(&mut s["template"]);
+        s.as_object_mut().unwrap().insert("status".into(), json!(3));
+    }
+    for a in book["accounts"].as_array_mut().unwrap() {
+        let o = a.as_object_mut().unwrap();
+        let watch = o.remove("watch_list").unwrap().as_bool().unwrap();
+        o.insert("flags".into(), json!(if watch { 0x200 | 0x01 } else { 0x01 }));
+    }
+    serde_json::to_vec(&file).unwrap()
+}
+
+#[test]
+fn a_native_file_in_the_old_shape_opens_with_its_transfers_investments_and_watch_lists() {
+    use mny_model::{Amount, Frequency, InvestAction, Leg, ScheduleEnd, ScheduleInput, Target, TradeInput, TxnInput};
+    let day = mny_model::NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+    let mut b = book();
+    let chk = b.accounts()[0].id;
+    let sav = b.add_account(&AccountInput::new("Livret A", AccountKind::Bank)).unwrap();
+    let pea = b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
+    let watch = b.add_account(&AccountInput::new("À suivre", AccountKind::Investment)).unwrap();
+    b.accounts.iter_mut().find(|a| a.id == watch).unwrap().watch_list = true;
+    let mut t = TxnInput::new(chk, day, Amount::from_units(-200));
+    t.target = Target::Transfer(sav);
+    let transfer = b.add_transaction(&t).unwrap();
+    let sec = b.add_security("Air Liquide", "AI").unwrap();
+    let trade = b
+        .add_trade(&TradeInput {
+            account: pea,
+            date: day,
+            security: sec,
+            action: InvestAction::AddShares,
+            quantity: 5.0,
+            price: 150.0,
+            commission: Amount::ZERO,
+            amount: None,
+            category: None,
+            memo: String::new(),
+        })
+        .unwrap();
+    let series = b
+        .add_scheduled(&ScheduleInput { txn: t.clone(), frequency: Frequency::MONTHLY, start: day, end: ScheduleEnd::Never, auto_enter: None })
+        .unwrap();
+
+    let opened = store::from_bytes(&old_shape(&b), None).unwrap();
+
+    let entered = opened.txn(transfer).unwrap();
+    assert_eq!((entered.account, entered.leg()), (chk, Some(Leg::Entered)));
+    let mirror = opened.txn(entered.peer.unwrap()).unwrap();
+    assert_eq!((mirror.account, mirror.leg()), (sav, Some(Leg::Mirror)));
+    assert!(opened.txn(trade).unwrap().is_investment());
+    assert!(!entered.is_investment());
+    assert!(opened.account(watch).unwrap().is_watch_list());
+    assert!(!opened.account(pea).unwrap().is_watch_list());
+    let template = &opened.scheduled().iter().find(|s| s.id == series).unwrap().template;
+    assert_eq!(template.leg(), Some(Leg::Entered));
+    // Nothing else changed: the book is the one that was saved.
+    assert_eq!(opened.transactions(), b.transactions());
+    assert_eq!(opened.accounts(), b.accounts());
+    assert_eq!(opened.scheduled(), b.scheduled());
+}

@@ -13,6 +13,10 @@ use super::rows::{
 use super::{LoadError, MnySaveError};
 use crate::{Account, AccountId, AccountKind, Amount, Book, Frequency, loan};
 
+/// `ACCT.grfFlags` bit of Money's "securities to watch" list. The other bits
+/// are not modelled and are kept from the row.
+const WATCH_LIST: i32 = 0x200;
+
 // ---- reading ------------------------------------------------------------------
 
 /// The accounts of the file, in table order.
@@ -21,10 +25,11 @@ pub(super) fn read(db: &Database) -> Result<Vec<Account>, LoadError> {
         .iter()
         .filter_map(|r| {
             let limit = money(r.get("amtLimit"));
+            let kind = codes::account_kind::decode(int(r.get("at"), 0));
             Some(Account {
                 id: id(r.get("hacct"))?,
                 name: text(r.get("szFull")),
-                kind: codes::account_kind::decode(int(r.get("at"), 0)),
+                kind,
                 opening_balance: money(r.get("amtOpen")),
                 opened: date(r.get("dtOpen")),
                 currency: id(r.get("hcrnc")),
@@ -34,7 +39,7 @@ pub(super) fn read(db: &Database) -> Result<Vec<Account>, LoadError> {
                 credit_limit: (!limit.is_zero()).then_some(limit),
                 number: text(r.get("mNum")),
                 comment: text(r.get("mComment")),
-                flags: int(r.get("grfFlags"), 0) as u32,
+                watch_list: kind == AccountKind::Investment && int(r.get("grfFlags"), 0) & WATCH_LIST != 0,
                 loan: loan_terms(|c| r.get(c)),
             })
         })
@@ -97,7 +102,8 @@ pub(super) fn write(acct: &mut Rows, xacct: &mut Option<Rows>, base: &Book, book
         put_money(ta, &mut row, "amtLimit", a.credit_limit.unwrap_or_default());
         put_text(ta, &mut row, "mNum", &a.number);
         put_text(ta, &mut row, "mComment", &a.comment);
-        put_int(ta, &mut row, "grfFlags", a.flags as i32);
+        let flags = int(ta.get(&row, "grfFlags"), 0);
+        put_int(ta, &mut row, "grfFlags", if a.is_watch_list() { flags | WATCH_LIST } else { flags & !WATCH_LIST });
         write_loan_terms(ta, &mut row, a.loan.as_ref(), original.is_none());
         if let Some(o) = &original {
             touch(ta, o, &mut row);
