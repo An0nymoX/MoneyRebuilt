@@ -177,7 +177,8 @@ pub(super) fn assign_ids(book: &Book, t: &Tables, c: &Counters) -> Book {
         .collect();
     let fix_txn = |x: &mut Transaction| {
         remap(&txns, &mut x.id);
-        remap_opt(&txns, &mut x.peer);
+        remap_opt(&txns, &mut x.other_leg);
+        remap_opt(&txns, &mut x.split_parent);
         remap(&accts, &mut x.account);
         remap_opt(&accts, &mut x.transfer);
         remap_opt(&pays, &mut x.payee);
@@ -185,7 +186,7 @@ pub(super) fn assign_ids(book: &Book, t: &Tables, c: &Counters) -> Book {
         remap_opt(&secs, &mut x.security);
         for s in &mut x.splits {
             remap(&txns, &mut s.id);
-            remap_opt(&txns, &mut s.peer);
+            remap_opt(&txns, &mut s.other_leg);
             remap_opt(&cats, &mut s.category);
             remap_opt(&accts, &mut s.transfer);
         }

@@ -86,7 +86,7 @@ fn a_transfer_whose_mirror_leg_is_reconciled_is_protected() {
     let mut t = TxnInput::new(chk, d(2026, 1, 10), eur(-200));
     t.target = Target::Transfer(sav);
     let id = b.add_transaction(&t).unwrap();
-    let mirror = b.txn(id).unwrap().peer.unwrap();
+    let mirror = b.txn(id).unwrap().other_leg.unwrap();
     reconcile(&mut b, &[mirror]);
     assert_eq!(b.reconciled_legs(id), vec![mirror]);
 
@@ -122,7 +122,7 @@ fn a_split_whose_transfer_leg_is_reconciled_is_protected() {
         LineInput { target: Target::Transfer(sav), amount: eur(-100), memo: String::new() },
     ];
     let id = b.add_transaction(&t).unwrap();
-    let leg = b.txn(id).unwrap().splits[1].peer.unwrap();
+    let leg = b.txn(id).unwrap().splits[1].other_leg.unwrap();
     reconcile(&mut b, &[leg]);
 
     let mut edit = b.input_for(id).unwrap();

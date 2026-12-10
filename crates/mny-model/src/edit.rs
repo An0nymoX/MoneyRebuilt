@@ -1,10 +1,11 @@
 //! Editing operations on a [`Book`].
 //!
 //! Every operation validates its input and keeps the book's invariants:
-//! * a transfer has two legs that point at each other (`peer`), with
+//! * a Transfer has two Legs that point at each other (`other_leg`), with
 //!   opposite amounts (or the entered amount across currencies);
 //! * a split's total equals the sum of its lines, and a transfer line has a
-//!   leg in the other account whose `peer` is the split's parent;
+//!   Leg in the other account (the line's `other_leg`) whose `split_parent`
+//!   is the split;
 //! * a scheduled series' next date follows from its start and progress.
 //!
 //! Callers that need atomicity (undo, error recovery) snapshot the book
@@ -240,7 +241,8 @@ impl Book {
             payee,
             category: None,
             transfer: None,
-            peer: None,
+            other_leg: None,
+            split_parent: None,
             memo: input.memo.trim().to_string(),
             number: input.number.trim().to_string(),
             status: input.status,
@@ -249,7 +251,9 @@ impl Book {
             mirror: false,
         };
         let mut legs = Vec::new();
-        let leg = |id: TxnId, account: AccountId, amount: Amount, from: AccountId, peer: TxnId, status: Status| Transaction {
+        // The Mirror leg in `account` of a Transfer entered in `from`; the
+        // caller links it to its Entered leg.
+        let mirror_leg = |id: TxnId, account: AccountId, amount: Amount, from: AccountId, status: Status| Transaction {
             trade: None,
             id,
             account,
@@ -258,7 +262,8 @@ impl Book {
             payee,
             category: None,
             transfer: Some(from),
-            peer: Some(peer),
+            other_leg: None,
+            split_parent: None,
             memo: input.memo.trim().to_string(),
             number: String::new(),
             status,
@@ -277,8 +282,8 @@ impl Book {
                     main.transfer = Some(other);
                     if !template {
                         let (lid, st) = take_leg(self, other);
-                        main.peer = Some(lid);
-                        legs.push(leg(lid, other, amt, input.account, id, st));
+                        main.other_leg = Some(lid);
+                        legs.push(Transaction { other_leg: Some(id), ..mirror_leg(lid, other, amt, input.account, st) });
                     }
                 }
             }
@@ -286,8 +291,14 @@ impl Book {
             main.amount = input.lines.iter().map(|l| l.amount).sum();
             for l in &input.lines {
                 self.check_target(input.account, &l.target)?;
-                let mut s =
-                    Split { id: self.new_txn_id(), category: None, transfer: None, peer: None, amount: l.amount, memo: l.memo.trim().to_string() };
+                let mut s = Split {
+                    id: self.new_txn_id(),
+                    category: None,
+                    transfer: None,
+                    other_leg: None,
+                    amount: l.amount,
+                    memo: l.memo.trim().to_string(),
+                };
                 match l.target {
                     Target::None => {}
                     Target::Category(c) => s.category = Some(c),
@@ -296,8 +307,8 @@ impl Book {
                         if !template {
                             let amt = self.mirrored(input.account, other, l.amount, None)?;
                             let (lid, st) = take_leg(self, other);
-                            s.peer = Some(lid);
-                            legs.push(leg(lid, other, amt, input.account, id, st));
+                            s.other_leg = Some(lid);
+                            legs.push(Transaction { split_parent: Some(id), ..mirror_leg(lid, other, amt, input.account, st) });
                         }
                     }
                 }
@@ -325,12 +336,10 @@ impl Book {
     /// to a split line is edited through its split's parent.
     pub fn editable_root(&self, id: TxnId) -> Option<TxnId> {
         let t = self.txn(id)?;
-        if let Some(p) = t.peer.and_then(|p| self.txn(p)) {
-            if p.splits.iter().any(|s| s.peer == Some(id)) {
-                return Some(p.id);
-            }
+        match t.split_parent.and_then(|p| self.txn(p)) {
+            Some(p) => Some(p.id),
+            None => Some(id),
         }
-        Some(id)
     }
 
     /// The root and every linked leg of the group containing `id`.
@@ -339,9 +348,9 @@ impl Book {
         let root = self.txn(root_id).ok_or(EditError::UnknownTransaction)?;
         let mut members = vec![root_id];
         if root.splits.is_empty() {
-            members.extend(root.peer);
+            members.extend(root.other_leg);
         } else {
-            members.extend(root.splits.iter().filter_map(|s| s.peer));
+            members.extend(root.splits.iter().filter_map(|s| s.other_leg));
         }
         Ok((root_id, members))
     }
@@ -446,7 +455,7 @@ impl Book {
             (None, Some(c)) => Target::Category(c),
             _ => Target::None,
         };
-        let transfer_amount = match (t.transfer, t.peer.and_then(|p| self.txn(p))) {
+        let transfer_amount = match (t.transfer, t.other_leg.and_then(|p| self.txn(p))) {
             (Some(_), Some(p)) if p.amount != -t.amount => Some(p.amount),
             _ => None,
         };
@@ -1007,8 +1016,8 @@ impl Book {
 
     pub fn update_trade(&mut self, id: TxnId, input: &TradeInput) -> EditResult<()> {
         let t = self.txn(id).ok_or(EditError::UnknownTransaction)?;
-        let root = if t.trade.is_some() { id } else { t.peer.ok_or(EditError::UnknownTransaction)? };
-        let members: Vec<TxnId> = std::iter::once(root).chain(self.txn(root).and_then(|t| t.peer)).collect();
+        let root = if t.trade.is_some() { id } else { t.other_leg.ok_or(EditError::UnknownTransaction)? };
+        let members: Vec<TxnId> = std::iter::once(root).chain(self.txn(root).and_then(|t| t.other_leg)).collect();
         let removed = self.remove_ids(&members);
         let mut reuse: Vec<(AccountId, TxnId, Status)> = removed.iter().filter(|t| t.id != root).map(|t| (t.account, t.id, t.status)).collect();
         match self.build_trade(root, input, &mut reuse).and_then(|g| keeps_reconciled(&removed, &g).map(|_| g)) {
@@ -1027,7 +1036,7 @@ impl Book {
 
     pub fn trade_input(&self, id: TxnId) -> EditResult<TradeInput> {
         let t = self.txn(id).ok_or(EditError::UnknownTransaction)?;
-        let t = if t.trade.is_some() { t } else { t.peer.and_then(|p| self.txn(p)).ok_or(EditError::UnknownTransaction)? };
+        let t = if t.trade.is_some() { t } else { t.other_leg.and_then(|p| self.txn(p)).ok_or(EditError::UnknownTransaction)? };
         let tr = t.trade.ok_or(EditError::UnknownTransaction)?;
         Ok(TradeInput {
             account: t.account,
@@ -1084,7 +1093,8 @@ impl Book {
             payee: None,
             category: input.category,
             transfer: cash,
-            peer: None,
+            other_leg: None,
+            split_parent: None,
             memo: input.memo.trim().to_string(),
             number: String::new(),
             status: Status::Uncleared,
@@ -1101,7 +1111,7 @@ impl Book {
                 }
                 None => (self.new_txn_id(), Status::Uncleared),
             };
-            main.peer = Some(lid);
+            main.other_leg = Some(lid);
             out.push(Transaction {
                 trade: None,
                 id: lid,
@@ -1111,7 +1121,8 @@ impl Book {
                 payee: None,
                 category: None,
                 transfer: Some(input.account),
-                peer: Some(id),
+                other_leg: Some(id),
+                split_parent: None,
                 memo: main.memo.clone(),
                 number: String::new(),
                 status: st,

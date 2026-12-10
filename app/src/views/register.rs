@@ -519,8 +519,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
 /// For a cash-side leg of an investment trade: (investment account, name).
 fn trade_owner(doc: &Doc, t: &Transaction) -> Option<(AccountId, String)> {
     let other = doc.book.account(t.transfer?)?;
-    let peer = doc.book.txn(t.peer?)?;
-    (other.kind == AccountKind::Investment && peer.trade.is_some()).then(|| (other.id, other.name.clone()))
+    let trade = doc.book.txn(t.other_leg?)?;
+    (other.kind == AccountKind::Investment && trade.trade.is_some()).then(|| (other.id, other.name.clone()))
 }
 
 /// Returns whether the loan details were asked for.

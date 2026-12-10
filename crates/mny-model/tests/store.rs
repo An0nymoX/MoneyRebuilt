@@ -190,7 +190,7 @@ fn a_native_file_in_the_old_shape_opens_with_its_transfers_investments_and_watch
 
     let entered = opened.txn(transfer).unwrap();
     assert_eq!((entered.account, entered.leg()), (chk, Some(Leg::Entered)));
-    let mirror = opened.txn(entered.peer.unwrap()).unwrap();
+    let mirror = opened.txn(entered.other_leg.unwrap()).unwrap();
     assert_eq!((mirror.account, mirror.leg()), (sav, Some(Leg::Mirror)));
     assert!(opened.txn(trade).unwrap().is_investment());
     assert!(!entered.is_investment());
@@ -202,4 +202,58 @@ fn a_native_file_in_the_old_shape_opens_with_its_transfers_investments_and_watch
     assert_eq!(opened.transactions(), b.transactions());
     assert_eq!(opened.accounts(), b.accounts());
     assert_eq!(opened.scheduled(), b.scheduled());
+}
+
+/// Rewrites a file in the shape native files had before the Leg links were
+/// named: one `peer` field on transactions, for both the other Leg of a
+/// Transfer and the split a split line's Mirror leg belongs to, and `peer`
+/// on split lines for their Mirror leg.
+fn peer_shape(book: &Book) -> Vec<u8> {
+    use serde_json::Value;
+    fn rename(o: &mut serde_json::Map<String, Value>, from: &str) {
+        if let Some(v) = o.remove(from)
+            && !v.is_null()
+        {
+            o.insert("peer".into(), v);
+        }
+    }
+    let mut file: Value = serde_json::from_slice(&store::to_bytes(book, None).unwrap()).unwrap();
+    for t in file["book"]["transactions"].as_array_mut().unwrap() {
+        let o = t.as_object_mut().unwrap();
+        rename(o, "other_leg");
+        rename(o, "split_parent");
+        for s in o["splits"].as_array_mut().unwrap() {
+            rename(s.as_object_mut().unwrap(), "other_leg");
+        }
+    }
+    serde_json::to_vec(&file).unwrap()
+}
+
+#[test]
+fn a_native_file_with_peer_links_opens_with_its_legs() {
+    use mny_model::{Amount, LineInput, Target, TxnInput};
+    let day = mny_model::NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+    let mut b = book();
+    let chk = b.accounts()[0].id;
+    let sav = b.add_account(&AccountInput::new("Livret A", AccountKind::Bank)).unwrap();
+    let mut t = TxnInput::new(chk, day, Amount::from_units(-200));
+    t.target = Target::Transfer(sav);
+    let transfer = b.add_transaction(&t).unwrap();
+    let fees = b.categories().iter().find(|c| c.parent.is_some()).unwrap().id;
+    let mut s = TxnInput::new(chk, day, Amount::ZERO);
+    s.lines = vec![
+        LineInput { target: Target::Transfer(sav), amount: Amount::from_units(-300), memo: String::new() },
+        LineInput { target: Target::Category(fees), amount: Amount::from_units(-20), memo: String::new() },
+    ];
+    let split = b.add_transaction(&s).unwrap();
+
+    let opened = store::from_bytes(&peer_shape(&b), None).unwrap();
+
+    let mirror = opened.txn(transfer).unwrap().other_leg.unwrap();
+    assert_eq!(opened.txn(mirror).unwrap().other_leg, Some(transfer));
+    assert_eq!(opened.txn(mirror).unwrap().split_parent, None);
+    let line_mirror = opened.txn(split).unwrap().splits[0].other_leg.unwrap();
+    assert_eq!(opened.txn(line_mirror).unwrap().split_parent, Some(split));
+    assert_eq!(opened.txn(line_mirror).unwrap().other_leg, None);
+    assert_eq!(opened.transactions(), b.transactions());
 }
