@@ -17,7 +17,6 @@ mod defaults;
 pub mod edit;
 pub mod exchange;
 pub mod forecast;
-mod load;
 pub mod loan;
 pub mod mnysave;
 pub mod money;

@@ -18,8 +18,6 @@
 
 use mny_jet::Database;
 
-use crate::load;
-use crate::mnysave;
 use crate::{Book, FileInfo};
 
 pub mod codes;
@@ -74,7 +72,7 @@ pub fn open(db: &Database) -> Result<Book, LoadError> {
     }
     let mut book = Book::default();
 
-    load::load_file_info(db, &mut book)?;
+    file_info::read(db, &mut book)?;
 
     book.accounts = accounts::read(db)?;
 
@@ -82,11 +80,13 @@ pub fn open(db: &Database) -> Result<Book, LoadError> {
 
     book.payees = payees::read(db)?;
 
-    load::load_securities(db, &mut book)?;
+    securities::read(db, &mut book)?;
 
-    load::load_transactions(db, &mut book)?;
+    let templates = transactions::read(db, &mut book)?;
 
-    load::load_budgets(db, &mut book)?;
+    book.scheduled = scheduled::read(db, &templates)?;
+
+    book.budgets = budgets::read(db)?;
 
     book.reindex();
     Ok(book)
@@ -154,13 +154,13 @@ pub fn save(db: &Database, book: &Book) -> Result<Database, MnySaveError> {
 
     categories::write(&mut t.cat, &book)?;
 
-    mnysave::write_securities(&mut t, &book);
+    securities::write(&mut t.sec, &mut t.sp, &book);
 
-    mnysave::write_transactions(&mut t, &base, &book)?;
+    transactions::write(&mut t, &base, &book)?;
 
-    mnysave::write_bills(&mut t, &book);
+    scheduled::write(&mut t.bill, &book);
 
-    mnysave::write_budgets(&mut t, &book);
+    budgets::write(&mut t.bgt, &mut t.bgt_itm, &book);
 
     lap("rows built");
     counters.advance(&mut t);

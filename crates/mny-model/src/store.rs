@@ -167,9 +167,6 @@ pub fn open_bytes(data: &[u8], password: Option<&str>) -> Result<(Book, Option<S
     let mut book = file.book;
     crate::category_tree::repair(&mut book.categories);
     book.reindex();
-    for s in &mut book.scheduled {
-        s.refresh();
-    }
     Ok((book, sealer))
 }
 
