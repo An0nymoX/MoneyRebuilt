@@ -9,6 +9,7 @@ use chrono::{Datelike, NaiveDate};
 
 use crate::edit::{EditResult, LineInput, Target, TxnInput};
 use crate::report::Period;
+use crate::search::fold;
 use crate::*;
 
 /// Day/month order of dates in a QIF file (QIF does not say).
@@ -320,22 +321,6 @@ impl Book {
         }
         Ok(n)
     }
-}
-
-/// Lower-cases and strips common accents.
-fn fold(s: &str) -> String {
-    s.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ä' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ò' | 'ó' | 'ô' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            c => c,
-        })
-        .collect()
 }
 
 // ---- export ------------------------------------------------------------------

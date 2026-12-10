@@ -158,7 +158,7 @@ fn xirr_of_simple_flows() {
 fn portfolio_of_money_sample() {
     let db = sample_db();
     let book = money::open(&db).unwrap();
-    let day = valuation_day(&book, book.date_range().unwrap().1);
+    let day = valuation_day(&book, book.posted_period().unwrap().end);
     let ps = portfolio(&book, day);
     assert!(!ps.is_empty());
     let t = totals(&book, &ps);

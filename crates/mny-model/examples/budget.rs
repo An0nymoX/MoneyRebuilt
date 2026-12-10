@@ -34,7 +34,7 @@ fn main() {
         r.remaining_budgeted()
     );
     println!("unbudgeted: spending {} income {}", r.unbudgeted_expense, r.unbudgeted_income);
-    let day = book.date_range().map_or(mny_model::NaiveDate::MAX, |r| mny_model::performance::valuation_day(&book, r.1));
+    let day = book.posted_period().map_or(mny_model::NaiveDate::MAX, |p| mny_model::performance::valuation_day(&book, p.end));
     println!("net worth: {}", book.net_worth(day).total);
     for a in book.top_level_accounts() {
         if a.kind == mny_model::AccountKind::Investment {

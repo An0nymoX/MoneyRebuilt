@@ -61,7 +61,7 @@ pub fn categories(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Act
         ui.add(egui::TextEdit::singleline(&mut st.cat_filter).hint_text(crate::i18n::t("🔍  Filter categories")).desired_width(280.0))
             .accessible_name(crate::i18n::t("Filter categories"));
         ui.add_space(8.0);
-        let needle = forms::fold(st.cat_filter.trim());
+        let needle = mny_model::search::fold(st.cat_filter.trim());
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for kind in [CategoryKind::Expense, CategoryKind::Income] {
@@ -92,7 +92,7 @@ pub fn categories(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Act
                         }
                         ui.end_row();
                         for (c, depth) in book.category_tree(Some(kind)) {
-                            if !needle.is_empty() && !forms::fold(&book.category_path(c.id)).contains(&needle) {
+                            if !needle.is_empty() && !mny_model::search::fold(&book.category_path(c.id)).contains(&needle) {
                                 continue;
                             }
                             let mny_model::Rollup { total: amt, count: n } = rolled.get(&c.id).copied().unwrap_or_default();
@@ -297,11 +297,11 @@ pub fn payees(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Action>
         ui.add(egui::TextEdit::singleline(&mut st.payee_filter).hint_text(crate::i18n::t("🔍  Filter payees")).desired_width(280.0))
             .accessible_name(crate::i18n::t("Filter payees"));
         ui.add_space(8.0);
-        let needle = forms::fold(st.payee_filter.trim());
+        let needle = mny_model::search::fold(st.payee_filter.trim());
         let mut rows: Vec<_> = book
             .payees()
             .iter()
-            .filter(|py| needle.is_empty() || forms::fold(&py.name).contains(&needle))
+            .filter(|py| needle.is_empty() || mny_model::search::fold(&py.name).contains(&needle))
             .map(|py| (py, stats.get(&py.id).copied()))
             .collect();
         rows.sort_by(|a, b| b.1.map_or(0, |s| s.1).cmp(&a.1.map_or(0, |s| s.1)).then(a.0.name.cmp(&b.0.name)));

@@ -57,8 +57,8 @@ impl PeriodPreset {
             Self::YearToDate => Period { start: Period::year(as_of.year()).start, end: as_of },
             Self::LastYear => Period::year(as_of.year() - 1),
             Self::Last12Months => Period { start: add_months(first_of_month, -11), end: month_end(as_of) },
-            Self::AllDates => match book.date_range() {
-                Some((first, last)) => Period { start: first, end: last.max(as_of) },
+            Self::AllDates => match book.posted_period() {
+                Some(posted) => Period { start: posted.start, end: posted.end.max(as_of) },
                 None => Period::year(as_of.year()),
             },
         }

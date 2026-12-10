@@ -923,8 +923,9 @@ impl Book {
         v
     }
 
-    /// Earliest and latest posted dates.
-    pub fn date_range(&self) -> Option<(NaiveDate, NaiveDate)> {
-        Some((self.transactions.first()?.date, self.transactions.last()?.date))
+    /// The [`Period`](report::Period) from the first posted transaction to the
+    /// last one; `None` on a Book without transactions.
+    pub fn posted_period(&self) -> Option<report::Period> {
+        Some(report::Period { start: self.transactions.first()?.date, end: self.transactions.last()?.date })
     }
 }

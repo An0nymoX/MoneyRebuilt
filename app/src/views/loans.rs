@@ -121,8 +121,8 @@ fn interest_category(doc: &Doc) -> Option<CategoryId> {
     let book = &doc.book;
     let mut best: Option<(i32, CategoryId)> = None;
     for c in book.categories().iter().filter(|c| c.kind == CategoryKind::Expense && !c.hidden) {
-        let path = forms::fold(&book.category_path(c.id));
-        let name = forms::fold(&c.name);
+        let path = mny_model::search::fold(&book.category_path(c.id));
+        let name = mny_model::search::fold(&c.name);
         let score = match (
             name.contains("interet") || name.contains("interest"),
             path.contains("pret") || path.contains("loan") || path.contains("credit"),

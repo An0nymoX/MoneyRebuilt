@@ -11,17 +11,35 @@ use super::Tables;
 use super::rows::{Rows, id};
 use crate::{Book, Transaction};
 
-/// Object types of Money's handle counters (`DHD.rgbNhdata`).
-mod objt {
-    pub const ACCT: i32 = -4000;
-    pub const CAT: i32 = -4005;
-    pub const PAY: i32 = -4021;
-    pub const SEC: i32 = -4028;
-    pub const SP: i32 = -4031;
-    pub const TRN: i32 = -4036;
-    pub const BGT: i32 = -4044;
-    pub const BGT_ITM: i32 = -4045;
-    pub const BILL: i32 = -4067;
+/// A Money table that takes its ids from a handle counter: the counter's
+/// object type in `DHD.rgbNhdata`, the table's rows and its id column.
+struct Handle {
+    objt: i32,
+    rows: fn(&Tables) -> Option<&Rows>,
+    col: &'static str,
+}
+
+const ACCT: Handle = Handle { objt: -4000, rows: |t| Some(&t.acct), col: "hacct" };
+const CAT: Handle = Handle { objt: -4005, rows: |t| Some(&t.cat), col: "hcat" };
+const PAY: Handle = Handle { objt: -4021, rows: |t| Some(&t.pay), col: "hpay" };
+const SEC: Handle = Handle { objt: -4028, rows: |t| t.sec.as_ref(), col: "hsec" };
+const SP: Handle = Handle { objt: -4031, rows: |t| t.sp.as_ref(), col: "hsp" };
+const TRN: Handle = Handle { objt: -4036, rows: |t| Some(&t.trn), col: "htrn" };
+const BGT: Handle = Handle { objt: -4044, rows: |t| t.bgt.as_ref(), col: "hbgt" };
+const BGT_ITM: Handle = Handle { objt: -4045, rows: |t| t.bgt_itm.as_ref(), col: "hbgtitm" };
+const BILL: Handle = Handle { objt: -4067, rows: |t| t.bill.as_ref(), col: "hbill" };
+
+/// Every table with a handle counter.
+const HANDLES: [Handle; 9] = [ACCT, CAT, PAY, SEC, SP, TRN, BGT, BGT_ITM, BILL];
+
+impl Handle {
+    /// Fresh ids, past the counter and every id the file holds, for the ids
+    /// of `ids` that the file does not know.
+    fn fresh(&self, ids: impl IntoIterator<Item = i32>, t: &Tables, c: &Counters) -> HashMap<i32, i32> {
+        let rows = (self.rows)(t);
+        let start = c.next(self.objt).max(rows.map_or(0, |r| max_id(r, self.col)) + 1);
+        fresh(ids, &rows.map(|r| known(r, self.col)).unwrap_or_default(), start)
+    }
 }
 
 pub(super) struct Counters {
@@ -62,23 +80,14 @@ impl Counters {
     /// Advances the counters past every id now in the rebuilt tables, and
     /// writes them into the `DHD` row.
     pub(super) fn advance(mut self, t: &mut Tables) {
-        let raise = |c: &mut Counters, objt: i32, r: Option<&Rows>, col: &str| {
-            if let Some(r) = r {
-                let max = r.rows.iter().filter_map(|row| id(r.get(row, col))).max().unwrap_or(0);
+        for h in &HANDLES {
+            if let Some(r) = (h.rows)(t) {
+                let max = r.rows.iter().filter_map(|row| id(r.get(row, h.col))).max().unwrap_or(0);
                 if max > 0 {
-                    c.raise(objt, max + 1);
+                    self.raise(h.objt, max + 1);
                 }
             }
-        };
-        raise(&mut self, objt::ACCT, Some(&t.acct), "hacct");
-        raise(&mut self, objt::PAY, Some(&t.pay), "hpay");
-        raise(&mut self, objt::CAT, Some(&t.cat), "hcat");
-        raise(&mut self, objt::TRN, Some(&t.trn), "htrn");
-        raise(&mut self, objt::SEC, t.sec.as_ref(), "hsec");
-        raise(&mut self, objt::SP, t.sp.as_ref(), "hsp");
-        raise(&mut self, objt::BILL, t.bill.as_ref(), "hbill");
-        raise(&mut self, objt::BGT, t.bgt.as_ref(), "hbgt");
-        raise(&mut self, objt::BGT_ITM, t.bgt_itm.as_ref(), "hbgtitm");
+        }
         t.dhd.rows = t.dhd.original.clone();
         let nh_col = t.dhd.col("rgbNhdata");
         if let (Some(row), Some(i)) = (t.dhd.rows.first_mut(), nh_col) {
@@ -121,31 +130,18 @@ pub(crate) fn known(t: &Rows, col: &str) -> HashSet<i32> {
 /// A copy of the book where entities unknown to the Money file get fresh
 /// Money ids.
 pub(super) fn assign_ids(book: &Book, t: &Tables, c: &Counters) -> Book {
-    let start = |objt: i32, rows: Option<&Rows>, col: &str| -> i32 { c.next(objt).max(rows.map_or(0, |r| max_id(r, col)) + 1) };
-    let accts = fresh(book.accounts.iter().map(|a| a.id), &known(&t.acct, "hacct"), start(objt::ACCT, Some(&t.acct), "hacct"));
-    let pays = fresh(book.payees.iter().map(|p| p.id), &known(&t.pay, "hpay"), start(objt::PAY, Some(&t.pay), "hpay"));
-    let cats = fresh(book.categories.iter().map(|c| c.id), &known(&t.cat, "hcat"), start(objt::CAT, Some(&t.cat), "hcat"));
-    let secs = fresh(
-        book.securities.iter().map(|s| s.id),
-        &t.sec.as_ref().map(|r| known(r, "hsec")).unwrap_or_default(),
-        start(objt::SEC, t.sec.as_ref(), "hsec"),
-    );
-    let bills = fresh(
-        book.scheduled.iter().map(|s| s.id),
-        &t.bill.as_ref().map(|r| known(r, "hbill")).unwrap_or_default(),
-        start(objt::BILL, t.bill.as_ref(), "hbill"),
-    );
-    let bgts = fresh(
-        book.budgets.iter().map(|b| b.id),
-        &t.bgt.as_ref().map(|r| known(r, "hbgt")).unwrap_or_default(),
-        start(objt::BGT, t.bgt.as_ref(), "hbgt"),
-    );
+    let accts = ACCT.fresh(book.accounts.iter().map(|a| a.id), t, c);
+    let pays = PAY.fresh(book.payees.iter().map(|p| p.id), t, c);
+    let cats = CAT.fresh(book.categories.iter().map(|c| c.id), t, c);
+    let secs = SEC.fresh(book.securities.iter().map(|s| s.id), t, c);
+    let bills = BILL.fresh(book.scheduled.iter().map(|s| s.id), t, c);
+    let bgts = BGT.fresh(book.budgets.iter().map(|b| b.id), t, c);
     let txn_ids = book
         .transactions
         .iter()
         .chain(book.scheduled.iter().map(|s| &s.template))
         .flat_map(|x| std::iter::once(x.id).chain(x.splits.iter().map(|s| s.id)));
-    let txns = fresh(txn_ids, &known(&t.trn, "htrn"), start(objt::TRN, Some(&t.trn), "htrn"));
+    let txns = TRN.fresh(txn_ids, t, c);
 
     let mut b = book.clone().into_parts();
     for a in &mut b.accounts {

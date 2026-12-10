@@ -78,9 +78,9 @@ fn details_add_up_to_the_totals_on_money_files() {
     for path in files.iter().filter(|p| *p == &SAMPLE || std::path::Path::new(p).exists()) {
         let db = mny_jet::Database::open(path, None).unwrap();
         let book = money::open(&db).unwrap();
-        let (start, end) = book.date_range().unwrap();
+        let posted = book.posted_period().unwrap();
         let f = AccountFilter::default();
-        for period in [Period { start, end }, Period::year(end.year())] {
+        for period in [posted, Period::year(posted.end.year())] {
             for kind in [CategoryKind::Expense, CategoryKind::Income] {
                 for rollup in [true, false] {
                     let totals = by_category(&book, period, &f, kind, rollup);

@@ -11,6 +11,20 @@
 macro_rules! code_table {
     // Unknown codes are kept in `$ty::$other(n)`.
     ($(#[$doc:meta])* $module:ident: $ty:ident { $($variant:ident = $code:literal),+ $(,)? } unknown => $other:ident(n)) => {
+        code_table!(@module $(#[$doc])* $module: $ty { $($variant = $code),+ }
+            decode unknown n => $ty::$other(n);
+            encode unknown { $ty::$other(n) => n, });
+    };
+    // Unknown codes read as `$ty::$fallback`.
+    ($(#[$doc:meta])* $module:ident: $ty:ident { $($variant:ident = $code:literal),+ $(,)? } unknown => $fallback:ident) => {
+        code_table!(@module $(#[$doc])* $module: $ty { $($variant = $code),+ }
+            decode unknown _ => $ty::$fallback;
+            encode unknown {});
+    };
+    // The module both forms expand to.
+    (@module $(#[$doc:meta])* $module:ident: $ty:ident { $($variant:ident = $code:literal),+ }
+        decode unknown $unknown:pat => $decoded:expr;
+        encode unknown { $($encode_unknown:tt)* }) => {
         $(#[$doc])*
         pub mod $module {
             use crate::$ty;
@@ -21,37 +35,14 @@ macro_rules! code_table {
             pub fn decode(code: i32) -> $ty {
                 match code {
                     $($code => $ty::$variant,)+
-                    n => $ty::$other(n),
+                    $unknown => $decoded,
                 }
             }
 
             pub fn encode(value: $ty) -> i32 {
                 match value {
                     $($ty::$variant => $code,)+
-                    $ty::$other(n) => n,
-                }
-            }
-        }
-    };
-    // Unknown codes read as `$ty::$fallback`.
-    ($(#[$doc:meta])* $module:ident: $ty:ident { $($variant:ident = $code:literal),+ $(,)? } unknown => $fallback:ident) => {
-        $(#[$doc])*
-        pub mod $module {
-            use crate::$ty;
-
-            /// Every code Money uses.
-            pub const KNOWN: &[(i32, $ty)] = &[$(($code, $ty::$variant)),+];
-
-            pub fn decode(code: i32) -> $ty {
-                match code {
-                    $($code => $ty::$variant,)+
-                    _ => $ty::$fallback,
-                }
-            }
-
-            pub fn encode(value: $ty) -> i32 {
-                match value {
-                    $($ty::$variant => $code,)+
+                    $($encode_unknown)*
                 }
             }
         }

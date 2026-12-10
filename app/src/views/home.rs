@@ -173,7 +173,7 @@ pub fn show(ui: &mut Ui, doc: &Doc) -> Option<Action> {
         card(ui, |ui| {
             ui.set_min_width(ui.available_width());
             section_title(ui, crate::i18n::t("Net worth over time"));
-            if book.date_range().is_some() {
+            if book.posted_period().is_some() {
                 let period = PeriodPreset::AllDates.period(doc.as_of, book);
                 let series = report::net_worth_series(book, period);
                 let pts: Vec<(NaiveDate, f64)> = series.iter().map(|(d, a)| (*d, a.to_f64())).collect();

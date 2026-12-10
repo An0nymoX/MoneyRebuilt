@@ -6,16 +6,12 @@ use std::hash::Hash;
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{self, Align, Id, Key, Layout, Modifiers, PopupCloseBehavior, Response, RichText, SetOpenCommand, Ui};
 use mny_model::report::PeriodPreset;
+use mny_model::search::fold;
 use mny_model::{Account, AccountId, Book, CategoryId, CategoryKind, Frequency, Target};
 
 use crate::fmt::Fmt;
 use crate::theme::pal;
 use crate::widgets::weak;
-
-/// Lower-cases and strips accents, for forgiving search.
-pub fn fold(s: &str) -> String {
-    mny_model::search::fold(s)
-}
 
 /// Field caption above an input.
 pub fn caption(ui: &mut Ui, text: &str) {

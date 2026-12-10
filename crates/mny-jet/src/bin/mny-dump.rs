@@ -59,7 +59,7 @@ fn main() -> ExitCode {
 
     let out = io::stdout();
     let mut out = io::BufWriter::new(out.lock());
-    let res: mny_jet::Result<()> = (|| {
+    let res: mny_jet::Result<ExitCode> = (|| {
         match (args[1].as_str(), args.get(2)) {
             ("tables", _) => {
                 for e in db.catalog() {
@@ -166,14 +166,12 @@ fn main() -> ExitCode {
                     writeln!(out, "{}", f.join(",")).ok();
                 }
             }
-            _ => {
-                usage();
-            }
+            _ => return Ok(usage()),
         }
-        Ok(())
+        Ok(ExitCode::SUCCESS)
     })();
     match res {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => fail(e),
     }
 }

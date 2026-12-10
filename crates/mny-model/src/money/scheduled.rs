@@ -1,7 +1,7 @@
 //! Scheduled transactions: the `BILL` table (their templates are `TRN` rows,
 //! decoded with the other transactions).
 //!
-//! A row only gives a series' raw fields; whether it is finished, and so its
+//! A row only gives a Scheduled transaction's raw fields; whether it is finished, and so its
 //! next due date, is decided by [`Scheduled::refresh`].
 
 use std::collections::HashMap;
@@ -18,8 +18,8 @@ fn never() -> NaiveDate {
     NaiveDate::from_ymd_opt(2200, 12, 31).expect("date")
 }
 
-/// The series of the `BILL` table, each with its template (by `TRN` id).
-/// A series whose template is unknown is left out.
+/// The Scheduled transactions of the `BILL` table, each with its Template (by `TRN` id).
+/// A Scheduled transaction whose Template is unknown is left out.
 pub(super) fn read(db: &Database, templates: &HashMap<i32, Transaction>) -> Result<Vec<Scheduled>, LoadError> {
     let mut scheduled: Vec<Scheduled> = read_table(db, "BILL")?
         .iter()
@@ -46,7 +46,7 @@ pub(super) fn read(db: &Database, templates: &HashMap<i32, Transaction>) -> Resu
     Ok(scheduled)
 }
 
-/// Merges the book's series into the `BILL` rows.
+/// Merges the book's Scheduled transactions into the `BILL` rows.
 pub(super) fn write(tb: &mut Option<Rows>, book: &Book) {
     let Some(tb) = tb else { return };
     let by_id: HashMap<i32, Vec<Value>> = tb.original.iter().filter_map(|r| Some((id(tb.get(r, "hbill"))?, r.clone()))).collect();

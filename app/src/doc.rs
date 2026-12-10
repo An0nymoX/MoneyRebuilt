@@ -154,7 +154,7 @@ impl Doc {
 
     fn refresh_as_of(&mut self) {
         let today = Local::now().date_naive();
-        let last = self.book.date_range().map(|r| r.1);
+        let last = self.book.posted_period().map(|p| p.end);
         (self.as_of, self.stale) = match last {
             Some(l) if !self.editable && l < today - chrono::Duration::days(45) => (l, true),
             _ => (today, false),

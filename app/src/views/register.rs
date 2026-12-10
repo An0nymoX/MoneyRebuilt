@@ -8,7 +8,7 @@ use mny_model::edit::EditError;
 use mny_model::performance::open_positions;
 use mny_model::reconcile::Reconciliation;
 use mny_model::report::PeriodPreset;
-use mny_model::{AccountId, AccountKind, Amount, InvestAction, SecurityId, Status, Transaction, TxnId, TxnInput};
+use mny_model::{AccountId, AccountKind, Amount, Book, InvestAction, SecurityId, Status, Transaction, TxnId, TxnInput};
 
 use crate::app::{Action, Doc, Outcome};
 use crate::forms;
@@ -93,6 +93,24 @@ struct Cache {
     /// so an edit that reorders the book cannot shift the rows.
     rows: Vec<(TxnId, Amount)>,
     total: usize,
+}
+
+impl Cache {
+    /// The register lines of `acct` that fall in `range` and match `needle`.
+    fn build(doc: &Doc, acct: AccountId, needle: &str, range: PeriodPreset, key: (AccountId, String, PeriodPreset, u64)) -> Cache {
+        let book = &doc.book;
+        let all = book.register(acct);
+        let total = all.len();
+        let period = range.period(doc.as_of, book);
+        let rows = all.into_iter().filter(|(id, _)| book.txn(*id).is_some_and(|t| period.contains(t.date) && matches(doc, t, needle))).collect();
+        Cache { key, rows, total }
+    }
+
+    /// Row `i`: its transaction and the running balance after it.
+    fn row<'b>(&self, book: &'b Book, i: usize) -> Option<(&'b Transaction, Amount)> {
+        let (id, bal) = *self.rows.get(i)?;
+        Some((book.txn(id)?, bal))
+    }
 }
 
 fn matches(doc: &Doc, t: &Transaction, needle: &str) -> bool {
@@ -195,11 +213,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     let needle = st.filter.trim().to_lowercase();
     let key = (acct_id, needle.clone(), st.range, doc.revision);
     if st.cache.as_ref().is_none_or(|c| c.key != key) {
-        let all = book.register(acct_id);
-        let total = all.len();
-        let range = st.range.period(doc.as_of, book);
-        let rows = all.into_iter().filter(|(id, _)| book.txn(*id).is_some_and(|t| range.contains(t.date) && matches(doc, t, &needle))).collect();
-        st.cache = Some(Cache { key, rows, total });
+        st.cache = Some(Cache::build(doc, acct_id, &needle, st.range, key));
         if st.selected.is_some_and(|s| book.txn(s).is_none_or(|t| t.account != acct_id)) {
             st.selected = None;
         }
@@ -273,8 +287,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         })
         .body(|body| {
             body.rows(24.0, cache.rows.len(), |mut row| {
-                let (id, bal) = cache.rows[row.index()];
-                let Some(t) = book.txn(id) else { return };
+                let Some((t, bal)) = cache.row(book, row.index()) else { return };
                 row.set_selected(st.selected == Some(t.id));
                 for c in &cols {
                     row.col(|ui| {
@@ -1376,4 +1389,45 @@ pub fn action_label(a: InvestAction) -> &'static str {
 pub fn trim_qty(q: f64) -> String {
     let s = crate::trf!("{q:.4}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use mny_model::{AccountInput, Book, NaiveDate};
+
+    use super::*;
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    fn add(doc: &mut Doc, acct: AccountId, date: NaiveDate, units: i64, memo: &str) {
+        let mut input = TxnInput::new(acct, date, Amount::from_units(units));
+        input.memo = memo.into();
+        doc.apply("txn", |b| b.add_transaction(&input).map(Outcome::Txn)).unwrap();
+    }
+
+    /// The register's cached rows name transactions, not places in the
+    /// book: rows cached before an edit that reorders the book still read
+    /// the transactions they were built from.
+    #[test]
+    fn cached_rows_keep_their_transactions_when_an_older_one_is_entered() {
+        let dir = std::env::temp_dir().join(format!("mrb-register-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut doc = Doc::create(&dir.join("Finances.mrb"), Book::new_empty(0x040C), None).unwrap();
+        let input = AccountInput::new("Compte courant", AccountKind::Bank);
+        let Ok(Outcome::Account(acct)) = doc.apply("account", |b| b.add_account(&input).map(Outcome::Account)) else { panic!("account") };
+        add(&mut doc, acct, d(2026, 3, 1), -40, "March");
+        add(&mut doc, acct, d(2026, 4, 1), -60, "April");
+        let cache = Cache::build(&doc, acct, "", PeriodPreset::AllDates, (acct, String::new(), PeriodPreset::AllDates, doc.revision));
+
+        add(&mut doc, acct, d(2026, 1, 1), -10, "January");
+
+        let rows: Vec<(String, Amount)> =
+            (0..cache.rows.len()).filter_map(|i| cache.row(&doc.book, i)).map(|(t, bal)| (t.memo.clone(), bal)).collect();
+        assert_eq!(rows, [("March".to_string(), Amount::from_units(-40)), ("April".to_string(), Amount::from_units(-100))]);
+        drop(doc);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -11,7 +11,7 @@ use mny_model::{Amount, Book, NaiveDate};
 
 /// The day the sample is valued on: its last entry or latest quote.
 fn as_of(book: &Book) -> NaiveDate {
-    valuation_day(book, book.date_range().unwrap().1)
+    valuation_day(book, book.posted_period().unwrap().end)
 }
 
 #[test]
