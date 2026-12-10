@@ -1,16 +1,17 @@
 //! Editing operations on a [`Book`].
 //!
 //! Every operation validates its input and keeps the book's invariants:
-//! * a transfer has two legs that point at each other (`peer`), with
+//! * a Transfer has two Legs that point at each other (`other_leg`), with
 //!   opposite amounts (or the entered amount across currencies);
 //! * a split's total equals the sum of its lines, and a transfer line has a
-//!   leg in the other account whose `peer` is the split's parent;
+//!   Leg in the other account (the line's `other_leg`) whose `split_parent`
+//!   is the split;
 //! * a scheduled series' next date follows from its start and progress.
 //!
 //! Callers that need atomicity (undo, error recovery) snapshot the book
 //! before calling: on error, an operation may have made partial changes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use chrono::NaiveDate;
 
@@ -32,6 +33,15 @@ pub enum EditError {
     UnknownBudget,
     #[error("unknown scheduled transaction")]
     UnknownSchedule,
+    /// The change would move a reconciled balance: a Reconciled transaction
+    /// (or a Leg of its group) keeps its status, amount and account, and is
+    /// not deleted, until it is Unreconciled.
+    #[error("this transaction is reconciled: unreconcile it first")]
+    Reconciled,
+    /// Only finishing a Reconciliation marks a transaction Reconciled, so
+    /// the reconciled balance always matches a statement.
+    #[error("only finishing a reconciliation marks a transaction reconciled")]
+    NeedsReconciliation,
     #[error("{0}")]
     Invalid(String),
 }
@@ -41,6 +51,25 @@ fn invalid<T>(msg: impl Into<String>) -> Result<T, EditError> {
 }
 
 pub type EditResult<T> = Result<T, EditError>;
+
+/// Whether money can be transferred into or out of `a` directly. An
+/// investment account holds securities; its cash account holds the money.
+fn holds_transfers(a: &Account) -> bool {
+    a.kind != AccountKind::Investment
+}
+
+/// Refuses an edit that replaces `before` with `after` if it would move a
+/// reconciled balance: every Reconciled Leg must survive with the same
+/// account, amount and status.
+fn keeps_reconciled(before: &[Transaction], after: &[Transaction]) -> EditResult<()> {
+    for old in before.iter().filter(|t| t.status == Status::Reconciled) {
+        match after.iter().find(|t| t.id == old.id) {
+            Some(new) if new.account == old.account && new.amount == old.amount && new.status == old.status => {}
+            _ => return Err(EditError::Reconciled),
+        }
+    }
+    Ok(())
+}
 
 /// Where a transaction (or a split line) goes.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -157,12 +186,27 @@ impl Book {
                 if a == account {
                     return invalid("a transfer needs two different accounts");
                 }
-                if other.kind == AccountKind::Investment {
+                if !holds_transfers(other) {
                     return invalid("transfer to the investment account's cash account instead");
                 }
                 Ok(())
             }
         }
+    }
+
+    /// Open accounts that can take part in a **Transfer**, in the order the
+    /// forms show them: by account group, then by name. Investment accounts
+    /// are left out: they are reached through their cash account.
+    pub fn transfer_accounts(&self) -> Vec<&Account> {
+        let mut v: Vec<&Account> = self.accounts.iter().filter(|a| !a.closed && holds_transfers(a)).collect();
+        v.sort_by_key(|a| (a.kind.group(), a.name.to_lowercase()));
+        v
+    }
+
+    /// Accounts a **Transfer** from `from` can go to: the
+    /// [`transfer_accounts`](Self::transfer_accounts) other than `from`.
+    pub fn transfer_targets(&self, from: AccountId) -> Vec<&Account> {
+        self.transfer_accounts().into_iter().filter(|a| a.id != from).collect()
     }
 
     /// Builds a transaction and its transfer legs. `reuse` maps an account
@@ -179,7 +223,6 @@ impl Book {
             return invalid("use a buy/sell/dividend entry in an investment account");
         }
         let payee = self.payee_by_name(&input.payee);
-        let sched = if template { grftt::SCHEDULED } else { 0 };
         let mut take_leg = |book: &mut Book, other: AccountId| -> (TxnId, Status) {
             match reuse.iter().position(|(a, _, _)| *a == other) {
                 Some(i) => {
@@ -198,16 +241,19 @@ impl Book {
             payee,
             category: None,
             transfer: None,
-            peer: None,
+            other_leg: None,
+            split_parent: None,
             memo: input.memo.trim().to_string(),
             number: input.number.trim().to_string(),
             status: input.status,
             splits: Vec::new(),
             security: None,
-            flags: sched,
+            mirror: false,
         };
         let mut legs = Vec::new();
-        let leg = |id: TxnId, account: AccountId, amount: Amount, from: AccountId, peer: TxnId, status: Status| Transaction {
+        // The Mirror leg in `account` of a Transfer entered in `from`; the
+        // caller links it to its Entered leg.
+        let mirror_leg = |id: TxnId, account: AccountId, amount: Amount, from: AccountId, status: Status| Transaction {
             trade: None,
             id,
             account,
@@ -216,13 +262,14 @@ impl Book {
             payee,
             category: None,
             transfer: Some(from),
-            peer: Some(peer),
+            other_leg: None,
+            split_parent: None,
             memo: input.memo.trim().to_string(),
             number: String::new(),
             status,
             splits: Vec::new(),
             security: None,
-            flags: grftt::TRANSFER | grftt::TRANSFER_TO | sched,
+            mirror: true,
         };
 
         if input.lines.is_empty() {
@@ -233,21 +280,25 @@ impl Book {
                 Target::Transfer(other) => {
                     let amt = self.mirrored(input.account, other, input.amount, input.transfer_amount)?;
                     main.transfer = Some(other);
-                    main.flags |= grftt::TRANSFER;
                     if !template {
                         let (lid, st) = take_leg(self, other);
-                        main.peer = Some(lid);
-                        legs.push(leg(lid, other, amt, input.account, id, st));
+                        main.other_leg = Some(lid);
+                        legs.push(Transaction { other_leg: Some(id), ..mirror_leg(lid, other, amt, input.account, st) });
                     }
                 }
             }
         } else {
-            main.flags |= grftt::SPLIT_PARENT;
             main.amount = input.lines.iter().map(|l| l.amount).sum();
             for l in &input.lines {
                 self.check_target(input.account, &l.target)?;
-                let mut s =
-                    Split { id: self.new_txn_id(), category: None, transfer: None, peer: None, amount: l.amount, memo: l.memo.trim().to_string() };
+                let mut s = Split {
+                    id: self.new_txn_id(),
+                    category: None,
+                    transfer: None,
+                    other_leg: None,
+                    amount: l.amount,
+                    memo: l.memo.trim().to_string(),
+                };
                 match l.target {
                     Target::None => {}
                     Target::Category(c) => s.category = Some(c),
@@ -256,8 +307,8 @@ impl Book {
                         if !template {
                             let amt = self.mirrored(input.account, other, l.amount, None)?;
                             let (lid, st) = take_leg(self, other);
-                            s.peer = Some(lid);
-                            legs.push(leg(lid, other, amt, input.account, id, st));
+                            s.other_leg = Some(lid);
+                            legs.push(Transaction { split_parent: Some(id), ..mirror_leg(lid, other, amt, input.account, st) });
                         }
                     }
                 }
@@ -271,6 +322,9 @@ impl Book {
 
     /// Adds a transaction (and the other legs of its transfers).
     pub fn add_transaction(&mut self, input: &TxnInput) -> EditResult<TxnId> {
+        if input.status == Status::Reconciled {
+            return Err(EditError::NeedsReconciliation);
+        }
         let id = self.new_txn_id();
         let group = self.build_group(id, input, &mut Vec::new(), false)?;
         self.transactions.extend(group);
@@ -282,12 +336,10 @@ impl Book {
     /// to a split line is edited through its split's parent.
     pub fn editable_root(&self, id: TxnId) -> Option<TxnId> {
         let t = self.txn(id)?;
-        if let Some(p) = t.peer.and_then(|p| self.txn(p)) {
-            if p.splits.iter().any(|s| s.peer == Some(id)) {
-                return Some(p.id);
-            }
+        match t.split_parent.and_then(|p| self.txn(p)) {
+            Some(p) => Some(p.id),
+            None => Some(id),
         }
-        Some(id)
     }
 
     /// The root and every linked leg of the group containing `id`.
@@ -296,9 +348,9 @@ impl Book {
         let root = self.txn(root_id).ok_or(EditError::UnknownTransaction)?;
         let mut members = vec![root_id];
         if root.splits.is_empty() {
-            members.extend(root.peer);
+            members.extend(root.other_leg);
         } else {
-            members.extend(root.splits.iter().filter_map(|s| s.peer));
+            members.extend(root.splits.iter().filter_map(|s| s.other_leg));
         }
         Ok((root_id, members))
     }
@@ -319,9 +371,12 @@ impl Book {
         }
         // Editing from the other leg of a plain transfer: that leg becomes the root.
         let edited = if members.contains(&id) && id != root && input.account == self.txn(id).map_or(0, |t| t.account) { id } else { root };
+        if input.status == Status::Reconciled && self.txn(edited).is_some_and(|t| t.status != Status::Reconciled) {
+            return Err(EditError::NeedsReconciliation);
+        }
         let removed = self.remove_ids(&members);
         let mut reuse: Vec<(AccountId, TxnId, Status)> = removed.iter().filter(|t| t.id != edited).map(|t| (t.account, t.id, t.status)).collect();
-        match self.build_group(edited, input, &mut reuse, false) {
+        match self.build_group(edited, input, &mut reuse, false).and_then(|g| keeps_reconciled(&removed, &g).map(|_| g)) {
             Ok(group) => {
                 self.transactions.extend(group);
                 self.reindex();
@@ -338,13 +393,52 @@ impl Book {
     /// Deletes a transaction with all its legs.
     pub fn delete_transaction(&mut self, id: TxnId) -> EditResult<()> {
         let (_, members) = self.group_members(id)?;
+        if !self.reconciled_legs(id).is_empty() {
+            return Err(EditError::Reconciled);
+        }
         self.remove_ids(&members);
         self.reindex();
         Ok(())
     }
 
+    /// Changes a transaction's status. A Reconciled one keeps it: only
+    /// [`Book::unreconcile`] takes it back. None becomes Reconciled here:
+    /// only finishing a [`crate::reconcile::Reconciliation`] does that.
     pub fn set_status(&mut self, id: TxnId, status: Status) -> EditResult<()> {
-        self.txn_mut(id).ok_or(EditError::UnknownTransaction)?.status = status;
+        let t = self.txn_mut(id).ok_or(EditError::UnknownTransaction)?;
+        match (t.status, status) {
+            (Status::Reconciled, Status::Reconciled) => Ok(()),
+            (Status::Reconciled, _) => Err(EditError::Reconciled),
+            (_, Status::Reconciled) => Err(EditError::NeedsReconciliation),
+            (_, status) => {
+                t.status = status;
+                Ok(())
+            }
+        }
+    }
+
+    /// Marks a transaction Reconciled: for finishing a Reconciliation only.
+    pub(crate) fn mark_reconciled(&mut self, id: TxnId) -> EditResult<()> {
+        self.txn_mut(id).ok_or(EditError::UnknownTransaction)?.status = Status::Reconciled;
+        Ok(())
+    }
+
+    /// The Reconciled Legs of the transaction (or Transfer, or split) that
+    /// `id` belongs to: what has to be Unreconciled before it can change
+    /// amount, account or status, or be deleted.
+    pub fn reconciled_legs(&self, id: TxnId) -> Vec<TxnId> {
+        let members = self.group_members(id).map(|(_, m)| m).unwrap_or_default();
+        members.into_iter().filter(|&m| self.txn(m).is_some_and(|t| t.status == Status::Reconciled)).collect()
+    }
+
+    /// Unreconcile: takes a Reconciled transaction back to Cleared, the only
+    /// way out of Reconciled.
+    pub fn unreconcile(&mut self, id: TxnId) -> EditResult<()> {
+        let t = self.txn_mut(id).ok_or(EditError::UnknownTransaction)?;
+        if t.status != Status::Reconciled {
+            return invalid("only a reconciled transaction can be unreconciled");
+        }
+        t.status = Status::Cleared;
         Ok(())
     }
 
@@ -361,7 +455,7 @@ impl Book {
             (None, Some(c)) => Target::Category(c),
             _ => Target::None,
         };
-        let transfer_amount = match (t.transfer, t.peer.and_then(|p| self.txn(p))) {
+        let transfer_amount = match (t.transfer, t.other_leg.and_then(|p| self.txn(p))) {
             (Some(_), Some(p)) if p.amount != -t.amount => Some(p.amount),
             _ => None,
         };
@@ -467,7 +561,7 @@ impl Book {
         let i = self.acct_idx[&id];
         let mut a = input.to_account(id);
         a.closed = old.closed;
-        a.flags = old.flags;
+        a.watch_list = old.watch_list;
         a.loan = old.loan.clone();
         if old.kind == AccountKind::Investment {
             a.related = old.related;
@@ -485,6 +579,17 @@ impl Book {
             let j = self.acct_idx[&c];
             self.accounts[j].closed = closed;
         }
+        Ok(())
+    }
+
+    /// Makes an investment account a watch list (it follows securities
+    /// without holding them, and counts nothing in Net worth), or not.
+    pub fn set_watch_list(&mut self, id: AccountId, watch_list: bool) -> EditResult<()> {
+        let i = *self.acct_idx.get(&id).ok_or(EditError::UnknownAccount)?;
+        if self.accounts[i].kind != AccountKind::Investment {
+            return invalid("only an investment account can be a watch list");
+        }
+        self.accounts[i].watch_list = watch_list;
         Ok(())
     }
 
@@ -554,44 +659,10 @@ impl Book {
         Ok(())
     }
 
-    /// Categories of `kind` (or all) in depth-first order, alphabetical among
-    /// siblings, with their depth (0 = top-level category). The income and
-    /// expense roots themselves are omitted.
-    pub fn category_tree(&self, kind: Option<CategoryKind>) -> Vec<(&Category, usize)> {
-        let mut children: HashMap<Option<CategoryId>, Vec<&Category>> = HashMap::new();
-        for c in self.categories.iter().filter(|c| c.level > 0 && kind.is_none_or(|k| c.kind == k)) {
-            let parent = c.parent.filter(|p| self.category(*p).is_some_and(|pc| pc.level > 0));
-            children.entry(parent).or_default().push(c);
-        }
-        for v in children.values_mut() {
-            v.sort_by_key(|c| (c.kind != CategoryKind::Expense, c.name.to_lowercase()));
-        }
-        let mut out = Vec::with_capacity(self.categories.len());
-        let mut stack: Vec<(&Category, usize)> = children.get(&None).map(|v| v.iter().rev().map(|c| (*c, 0)).collect()).unwrap_or_default();
-        while let Some((c, depth)) = stack.pop() {
-            out.push((c, depth));
-            if let Some(kids) = children.get(&Some(c.id)) {
-                stack.extend(kids.iter().rev().map(|k| (*k, depth + 1)));
-            }
-        }
-        out
-    }
-
-    /// The level-0 root of income or expense categories.
-    pub fn category_root(&self, kind: CategoryKind) -> Option<CategoryId> {
-        self.categories.iter().find(|c| c.level == 0 && c.kind == kind).map(|c| c.id)
-    }
-
-    /// `id` and all its descendants.
-    pub fn category_subtree(&self, id: CategoryId) -> Vec<CategoryId> {
-        let mut out = vec![id];
-        let mut i = 0;
-        while i < out.len() {
-            let cur = out[i];
-            out.extend(self.categories.iter().filter(|c| c.parent == Some(cur)).map(|c| c.id));
-            i += 1;
-        }
-        out
+    pub fn set_category_tax_related(&mut self, id: CategoryId, tax_related: bool) -> EditResult<()> {
+        let i = *self.cat_idx.get(&id).ok_or(EditError::UnknownCategory)?;
+        self.categories[i].tax_related = tax_related;
+        Ok(())
     }
 
     pub fn move_category(&mut self, id: CategoryId, new_parent: CategoryId) -> EditResult<()> {
@@ -718,7 +789,6 @@ impl Book {
             next_date: None,
             end_date: None,
             max_count: None,
-            status: 3,
             finished: false,
             auto_enter: input.auto_enter,
         };
@@ -909,9 +979,59 @@ impl Book {
         Ok(())
     }
 
+    /// Sets the dates a budget covers (either may be open).
+    pub fn set_budget_period(&mut self, id: i32, start: Option<NaiveDate>, end: Option<NaiveDate>) -> EditResult<()> {
+        if let (Some(s), Some(e)) = (start, end)
+            && e < s
+        {
+            return invalid("a budget cannot end before it starts");
+        }
+        let b = self.budget_mut(id)?;
+        b.start = start;
+        b.end = end;
+        b.modified = Some(chrono::Local::now().date_naive());
+        Ok(())
+    }
+
+    /// Gives a category's budget line a different amount for one calendar
+    /// `month` (1..=12), or (`None`) goes back to the line's amount. Like
+    /// [`Book::set_budget_item`], `amount` is positive.
+    pub fn set_budget_month(&mut self, budget: i32, category: CategoryId, month: u32, amount: Option<Amount>) -> EditResult<()> {
+        if !(1..=12).contains(&month) {
+            return invalid("a month is between 1 and 12");
+        }
+        let kind = self.category(category).ok_or(EditError::UnknownCategory)?.kind;
+        let signed = amount.map(|a| if kind == CategoryKind::Expense { -a.abs() } else { a.abs() });
+        let b = self.budget_mut(budget)?;
+        let Some(item) = b.items.iter_mut().find(|i| i.category == Some(category)) else {
+            return invalid("this category has no budget line");
+        };
+        item.monthly[month as usize - 1] = signed;
+        b.modified = Some(chrono::Local::now().date_naive());
+        Ok(())
+    }
+
     pub fn remove_budget_item(&mut self, budget: i32, category: CategoryId) -> EditResult<()> {
         let b = self.budget_mut(budget)?;
         b.items.retain(|i| i.category != Some(category));
+        Ok(())
+    }
+
+    // ---- exchange rates --------------------------------------------------
+
+    /// Sets the exchange rate between two currencies as of `date`: 1 `from`
+    /// = `rate` `to`. The Book keeps one rate per pair, so this replaces it.
+    pub fn set_rate(&mut self, from: CurrencyId, to: CurrencyId, date: NaiveDate, rate: f64) -> EditResult<()> {
+        if self.currency(from).is_none() || self.currency(to).is_none() {
+            return invalid("unknown currency");
+        }
+        if from == to {
+            return invalid("a rate needs two different currencies");
+        }
+        if !(rate.is_finite() && rate > 0.0) {
+            return invalid("a rate must be positive");
+        }
+        self.rates.insert((from, to), (date, rate));
         Ok(())
     }
 
@@ -963,11 +1083,11 @@ impl Book {
 
     pub fn update_trade(&mut self, id: TxnId, input: &TradeInput) -> EditResult<()> {
         let t = self.txn(id).ok_or(EditError::UnknownTransaction)?;
-        let root = if t.trade.is_some() { id } else { t.peer.ok_or(EditError::UnknownTransaction)? };
-        let members: Vec<TxnId> = std::iter::once(root).chain(self.txn(root).and_then(|t| t.peer)).collect();
+        let root = if t.trade.is_some() { id } else { t.other_leg.ok_or(EditError::UnknownTransaction)? };
+        let members: Vec<TxnId> = std::iter::once(root).chain(self.txn(root).and_then(|t| t.other_leg)).collect();
         let removed = self.remove_ids(&members);
         let mut reuse: Vec<(AccountId, TxnId, Status)> = removed.iter().filter(|t| t.id != root).map(|t| (t.account, t.id, t.status)).collect();
-        match self.build_trade(root, input, &mut reuse) {
+        match self.build_trade(root, input, &mut reuse).and_then(|g| keeps_reconciled(&removed, &g).map(|_| g)) {
             Ok(g) => {
                 self.transactions.extend(g);
                 self.reindex();
@@ -983,7 +1103,7 @@ impl Book {
 
     pub fn trade_input(&self, id: TxnId) -> EditResult<TradeInput> {
         let t = self.txn(id).ok_or(EditError::UnknownTransaction)?;
-        let t = if t.trade.is_some() { t } else { t.peer.and_then(|p| self.txn(p)).ok_or(EditError::UnknownTransaction)? };
+        let t = if t.trade.is_some() { t } else { t.other_leg.and_then(|p| self.txn(p)).ok_or(EditError::UnknownTransaction)? };
         let tr = t.trade.ok_or(EditError::UnknownTransaction)?;
         Ok(TradeInput {
             account: t.account,
@@ -1005,7 +1125,7 @@ impl Book {
             return invalid("trades go in an investment account");
         }
         self.security(input.security).ok_or(EditError::UnknownSecurity)?;
-        let gross = Amount((input.quantity * input.price * Amount::SCALE as f64).round() as i64);
+        let gross = Amount::of_shares(input.quantity, input.price);
         let (inv_amount, cash_moves) = match input.action {
             InvestAction::Buy => {
                 if input.quantity <= 0.0 {
@@ -1040,13 +1160,14 @@ impl Book {
             payee: None,
             category: input.category,
             transfer: cash,
-            peer: None,
+            other_leg: None,
+            split_parent: None,
             memo: input.memo.trim().to_string(),
             number: String::new(),
             status: Status::Uncleared,
             splits: Vec::new(),
             security: Some(input.security),
-            flags: grftt::INVESTMENT | if cash.is_some() { grftt::TRANSFER } else { 0 },
+            mirror: false,
         };
         let mut out = Vec::new();
         if let Some(cash) = cash {
@@ -1057,7 +1178,7 @@ impl Book {
                 }
                 None => (self.new_txn_id(), Status::Uncleared),
             };
-            main.peer = Some(lid);
+            main.other_leg = Some(lid);
             out.push(Transaction {
                 trade: None,
                 id: lid,
@@ -1067,13 +1188,14 @@ impl Book {
                 payee: None,
                 category: None,
                 transfer: Some(input.account),
-                peer: Some(id),
+                other_leg: Some(id),
+                split_parent: None,
                 memo: main.memo.clone(),
                 number: String::new(),
                 status: st,
                 splits: Vec::new(),
                 security: None,
-                flags: grftt::TRANSFER | grftt::TRANSFER_TO,
+                mirror: true,
             });
         }
         out.insert(0, main);
@@ -1142,7 +1264,7 @@ impl AccountInput {
             credit_limit: self.credit_limit,
             number: self.number.trim().to_string(),
             comment: self.comment.trim().to_string(),
-            flags: 0,
+            watch_list: false,
             loan: None,
         }
     }

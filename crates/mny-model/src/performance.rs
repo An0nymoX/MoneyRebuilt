@@ -64,15 +64,22 @@ impl Position {
         self.lots.iter().map(|l| l.cost).sum()
     }
 
-    pub fn value(&self) -> Option<Amount> {
-        if self.quantity.abs() < 1e-9 {
+    /// Value at the price on or before the valuation day; `None` while
+    /// shares are held without a price.
+    pub fn market_value(&self) -> Option<Amount> {
+        if !self.is_open() {
             return Some(Amount::ZERO);
         }
-        self.price.map(|(_, p)| Amount((self.quantity * p * Amount::SCALE as f64).round() as i64))
+        self.price.map(|(_, p)| Amount::of_shares(self.quantity, p))
+    }
+
+    /// Value on the valuation day, at **Cost** when there is no price yet.
+    pub fn value(&self) -> Amount {
+        self.market_value().unwrap_or_else(|| self.cost())
     }
 
     pub fn unrealized(&self) -> Option<Amount> {
-        self.value().map(|v| v - self.cost())
+        self.market_value().map(|v| v - self.cost())
     }
 
     pub fn realized(&self) -> Amount {
@@ -172,11 +179,17 @@ pub fn positions(book: &Book, acct: AccountId, day: NaiveDate) -> Vec<Position> 
             let i = v.partition_point(|(d, _)| *d <= day);
             (i > 0).then(|| v[i - 1])
         });
-        if let Some(v) = p.value().filter(|_| p.is_open()) {
+        if let Some(v) = p.market_value().filter(|_| p.is_open()) {
             p.flows.push((day, v.to_f64()));
         }
     }
     out
+}
+
+/// What an investment account holds on `day`: its open positions, by
+/// security.
+pub fn open_positions(book: &Book, acct: AccountId, day: NaiveDate) -> Vec<Position> {
+    positions(book, acct, day).into_iter().filter(Position::is_open).collect()
 }
 
 /// Removes `quantity` shares from the oldest lots; returns their cost and
@@ -296,7 +309,7 @@ pub fn totals(book: &Book, positions: &[Position]) -> Totals {
         let conv = |a: Amount| to_default(book, p.account, a).unwrap_or(a);
         let cost = conv(p.cost());
         t.cost += cost;
-        match p.value() {
+        match p.market_value() {
             Some(v) => {
                 let v = conv(v);
                 t.value += v;

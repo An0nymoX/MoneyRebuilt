@@ -26,9 +26,9 @@ fn imports_matches_and_skips_duplicates() {
     assert_eq!(b.import(chk, &rows).unwrap(), 4);
     assert_eq!(b.balance(chk), Amount::from_units(-342) - Amount(5_000));
     assert_eq!(b.balance(sav), Amount::from_units(200));
-    let split = b.transactions.iter().find(|t| t.is_split()).unwrap();
+    let split = b.transactions().iter().find(|t| t.is_split()).unwrap();
     assert_eq!(split.splits.len(), 2);
-    assert_eq!(b.transactions.iter().find(|t| t.amount == Amount(-125_000)).unwrap().status, Status::Cleared);
+    assert_eq!(b.transactions().iter().find(|t| t.amount == Amount(-125_000)).unwrap().status, Status::Cleared);
 
     // The same statement again: everything is recognised as already there.
     let again = b.import_preview(chk, exchange::parse(QIF, DateOrder::DayMonth).unwrap());
@@ -36,8 +36,8 @@ fn imports_matches_and_skips_duplicates() {
     assert_eq!(b.import(chk, &again).unwrap(), 0);
 
     // A new entry from a known payee takes the payee's last category.
-    b.update_transaction(b.transactions.iter().find(|t| t.amount == Amount::from_units(-30)).unwrap().id, &{
-        let id = b.transactions.iter().find(|t| t.amount == Amount::from_units(-30)).unwrap().id;
+    b.update_transaction(b.transactions().iter().find(|t| t.amount == Amount::from_units(-30)).unwrap().id, &{
+        let id = b.transactions().iter().find(|t| t.amount == Amount::from_units(-30)).unwrap().id;
         let mut i = b.input_for(id).unwrap();
         i.target = Target::Category(courses);
         i
@@ -79,4 +79,14 @@ fn csv_export_uses_locale_separators() {
     assert!(lines.contains(&"2026-10-15;Compte courant;;Boulangerie;Alimentation : Courses;;-12,50;C"));
     // Split lines get one row each.
     assert_eq!(lines.iter().filter(|l| l.contains(";Hyper;")).count(), 2);
+}
+
+#[test]
+fn an_entry_reconciled_in_the_statement_comes_in_cleared() {
+    // Reconciled is reached only by finishing a Reconciliation in this book.
+    let (mut b, chk, _) = book();
+    let qif = "!Type:Bank\nD15/10/2026\nT-12.50\nPBoulangerie\nCX\n^\n";
+    let rows = b.import_preview(chk, exchange::parse(qif, DateOrder::DayMonth).unwrap());
+    assert_eq!(b.import(chk, &rows).unwrap(), 1);
+    assert_eq!(b.transactions()[0].status, Status::Cleared);
 }

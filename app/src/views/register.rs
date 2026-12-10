@@ -1,12 +1,14 @@
 //! Account register: virtualised transaction table with running balance, the
 //! entry form, reconciliation, and the investment account view.
 
-use std::collections::HashSet;
-
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use eframe::egui::{self, Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
-use mny_model::{AccountId, AccountKind, Amount, InvestAction, SecurityId, Status, Transaction, TxnId};
+use mny_model::edit::EditError;
+use mny_model::performance::open_positions;
+use mny_model::reconcile::Reconciliation;
+use mny_model::report::PeriodPreset;
+use mny_model::{AccountId, AccountKind, Amount, Book, InvestAction, SecurityId, Status, Transaction, TxnId, TxnInput};
 
 use crate::app::{Action, Doc, Outcome};
 use crate::forms;
@@ -14,41 +16,12 @@ use crate::theme::pal;
 use crate::views::txn_form::{self, FormAction, TxnForm};
 use crate::widgets::{self, card, money_rich, section_title, weak};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum RangePreset {
-    #[default]
-    All,
-    Last12,
-    ThisYear,
-    LastYear,
-}
+/// The date presets the register offers.
+const RANGES: [PeriodPreset; 4] = [PeriodPreset::AllDates, PeriodPreset::Last12Months, PeriodPreset::ThisYear, PeriodPreset::LastYear];
 
-impl RangePreset {
-    const ALL: [RangePreset; 4] = [Self::All, Self::Last12, Self::ThisYear, Self::LastYear];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::All => crate::i18n::t("All dates"),
-            Self::Last12 => crate::i18n::t("Last 12 months"),
-            Self::ThisYear => crate::i18n::t("This year"),
-            Self::LastYear => crate::i18n::t("Last year"),
-        }
-    }
-
-    fn contains(self, d: NaiveDate, as_of: NaiveDate) -> bool {
-        match self {
-            Self::All => true,
-            Self::Last12 => d > mny_model::report::add_months(as_of, -12) && d <= as_of,
-            Self::ThisYear => d.year() == as_of.year(),
-            Self::LastYear => d.year() == as_of.year() - 1,
-        }
-    }
-}
-
-#[derive(Default)]
 pub struct RegisterState {
     filter: String,
-    range: RangePreset,
+    range: PeriodPreset,
     selected: Option<TxnId>,
     cache: Option<Cache>,
     scrolled_for: Option<AccountId>,
@@ -58,6 +31,36 @@ pub struct RegisterState {
     reconcile: Option<Reconcile>,
     trade: Option<TradeForm>,
     import: Option<crate::views::import::ImportDialog>,
+    unreconcile: Option<Unreconcile>,
+}
+
+/// An Unreconcile waiting for the user's confirmation.
+enum Unreconcile {
+    /// Asked for from the row's context menu or its R marker.
+    Only(TxnId),
+    /// An edit refused because a Leg is Reconciled: Unreconcile, then save it.
+    Edit(TxnId, Box<TxnInput>),
+    /// A delete refused for the same reason.
+    Delete(TxnId),
+}
+
+impl Default for RegisterState {
+    fn default() -> Self {
+        RegisterState {
+            filter: String::new(),
+            range: PeriodPreset::AllDates,
+            selected: None,
+            cache: None,
+            scrolled_for: None,
+            form: None,
+            form_h: 0.0,
+            scroll_to: None,
+            reconcile: None,
+            trade: None,
+            import: None,
+            unreconcile: None,
+        }
+    }
 }
 
 impl RegisterState {
@@ -65,9 +68,10 @@ impl RegisterState {
     /// selected (in the form when the file is editable).
     pub fn reveal(&mut self, doc: &Doc, acct: AccountId, id: TxnId) {
         self.filter.clear();
-        self.range = RangePreset::All;
+        self.range = PeriodPreset::AllDates;
         self.reconcile = None;
         self.trade = None;
+        self.unreconcile = None;
         self.scrolled_for = Some(acct);
         self.selected = Some(id);
         self.scroll_to = Some(id);
@@ -84,10 +88,29 @@ impl RegisterState {
 }
 
 struct Cache {
-    key: (AccountId, String, RangePreset, u64),
-    /// (index into book.transactions, running balance after it)
-    rows: Vec<(usize, Amount)>,
+    key: (AccountId, String, PeriodPreset, u64),
+    /// (transaction id, running balance after it); read through `Book::txn`,
+    /// so an edit that reorders the book cannot shift the rows.
+    rows: Vec<(TxnId, Amount)>,
     total: usize,
+}
+
+impl Cache {
+    /// The register lines of `acct` that fall in `range` and match `needle`.
+    fn build(doc: &Doc, acct: AccountId, needle: &str, range: PeriodPreset, key: (AccountId, String, PeriodPreset, u64)) -> Cache {
+        let book = &doc.book;
+        let all = book.register(acct);
+        let total = all.len();
+        let period = range.period(doc.as_of, book);
+        let rows = all.into_iter().filter(|(id, _)| book.txn(*id).is_some_and(|t| period.contains(t.date) && matches(doc, t, needle))).collect();
+        Cache { key, rows, total }
+    }
+
+    /// Row `i`: its transaction and the running balance after it.
+    fn row<'b>(&self, book: &'b Book, i: usize) -> Option<(&'b Transaction, Amount)> {
+        let (id, bal) = *self.rows.get(i)?;
+        Some((book.txn(id)?, bal))
+    }
 }
 
 fn matches(doc: &Doc, t: &Transaction, needle: &str) -> bool {
@@ -115,7 +138,10 @@ enum Pending {
     Select(TxnId),
     Deselect,
     New,
-    Reconcile(Vec<TxnId>, Status),
+    /// Finish the open Reconciliation (`true`) or postpone it (`false`).
+    Reconcile(bool),
+    AskUnreconcile(TxnId),
+    ConfirmUnreconcile,
     Import,
     Export,
 }
@@ -156,9 +182,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         if !st.filter.is_empty() && ui.small_button("✕").clicked() {
             st.filter.clear();
         }
-        forms::combo(ui, "reg_range", crate::i18n::t("Date range"), st.range.label(), 140.0, |ui| {
-            for r in RangePreset::ALL {
-                ui.selectable_value(&mut st.range, r, r.label());
+        forms::combo(ui, "reg_range", crate::i18n::t("Date range"), forms::preset_label(st.range), 140.0, |ui| {
+            for r in RANGES {
+                ui.selectable_value(&mut st.range, r, forms::preset_label(r));
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -187,16 +213,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     let needle = st.filter.trim().to_lowercase();
     let key = (acct_id, needle.clone(), st.range, doc.revision);
     if st.cache.as_ref().is_none_or(|c| c.key != key) {
-        let all = book.register(acct_id);
-        let total = all.len();
-        let rows = all
-            .into_iter()
-            .filter(|(i, _)| {
-                let t = &book.transactions[*i];
-                st.range.contains(t.date, doc.as_of) && matches(doc, t, &needle)
-            })
-            .collect();
-        st.cache = Some(Cache { key, rows, total });
+        st.cache = Some(Cache::build(doc, acct_id, &needle, st.range, key));
         if st.selected.is_some_and(|s| book.txn(s).is_none_or(|t| t.account != acct_id)) {
             st.selected = None;
         }
@@ -214,7 +231,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     let table_h = (ui.available_height() - below - 94.0).max(140.0); // card margins, header row, footer
     let scroll_to_end = st.scrolled_for != Some(acct_id);
     st.scrolled_for = Some(acct_id);
-    let scroll_row = st.scroll_to.take().and_then(|id| cache.rows.iter().position(|(i, _)| book.transactions[*i].id == id));
+    let scroll_row = st.scroll_to.take().and_then(|id| cache.rows.iter().position(|(row, _)| *row == id));
 
     card(ui, |ui| {
         ui.set_min_width(ui.available_width());
@@ -270,8 +287,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
         })
         .body(|body| {
             body.rows(24.0, cache.rows.len(), |mut row| {
-                let (idx, bal) = cache.rows[row.index()];
-                let t = &book.transactions[idx];
+                let Some((t, bal)) = cache.row(book, row.index()) else { return };
                 row.set_selected(st.selected == Some(t.id));
                 for c in &cols {
                     row.col(|ui| {
@@ -280,8 +296,17 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
                         }
                     });
                 }
-                if row.response().clicked() {
+                let resp = row.response();
+                if resp.clicked() {
                     pending.push(if st.selected == Some(t.id) { Pending::Deselect } else { Pending::Select(t.id) });
+                }
+                if editable && t.status == Status::Reconciled {
+                    resp.context_menu(|ui| {
+                        if ui.button(crate::i18n::t("Unreconcile…")).clicked() {
+                            pending.push(Pending::AskUnreconcile(t.id));
+                            ui.close();
+                        }
+                    });
                 }
             });
         });
@@ -329,6 +354,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
     }
 
     reconcile_dialog(ui.ctx(), doc, acct_id, st, &mut pending);
+    unreconcile_dialog(ui.ctx(), st, &mut pending);
     if let Some(d) = &mut st.import
         && let Some(done) = crate::views::import::dialog(ui.ctx(), doc, acct_id, d)
     {
@@ -364,30 +390,38 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
             }
             Pending::Form(FormAction::Submit(input)) => {
                 let f = st.form.as_mut().expect("form");
+                let mut refused = false;
                 let result = match f.editing {
-                    Some(id) => doc.apply(crate::i18n::t("edit transaction"), |b| b.update_transaction(id, &input).map(|_| Outcome::Txn(id))),
+                    Some(id) => doc.apply(crate::i18n::t("edit transaction"), |b| {
+                        b.update_transaction(id, &input).inspect_err(|e| refused = *e == EditError::Reconciled).map(|_| Outcome::Txn(id))
+                    }),
                     None => doc.apply(crate::i18n::t("new transaction"), |b| b.add_transaction(&input).map(Outcome::Txn)),
                 };
-                match result {
-                    Ok(Outcome::Txn(id)) => {
+                match (result, f.editing) {
+                    (Ok(Outcome::Txn(id)), _) => {
                         st.selected = None;
                         f.reset();
                         f.date = input.date;
                         st.scroll_to = Some(id);
                     }
-                    Ok(_) => f.reset(),
-                    Err(e) => f.error = Some(e),
+                    (Ok(_), _) => f.reset(),
+                    (Err(_), Some(id)) if refused => st.unreconcile = Some(Unreconcile::Edit(id, Box::new(input))),
+                    (Err(e), _) => f.error = Some(e),
                 }
             }
             Pending::Form(FormAction::Delete) => {
                 let f = st.form.as_mut().expect("form");
                 if let Some(id) = f.editing {
-                    match doc.apply(crate::i18n::t("delete transaction"), |b| b.delete_transaction(id).map(|_| Outcome::Done)) {
+                    let mut refused = false;
+                    match doc.apply(crate::i18n::t("delete transaction"), |b| {
+                        b.delete_transaction(id).inspect_err(|e| refused = *e == EditError::Reconciled).map(|_| Outcome::Done)
+                    }) {
                         Ok(_) => {
                             st.selected = None;
                             f.reset();
                             action = Some(Action::Toast(crate::i18n::t("Transaction deleted — Ctrl+Z to undo.").into()));
                         }
+                        Err(_) if refused => st.unreconcile = Some(Unreconcile::Delete(id)),
                         Err(e) => f.error = Some(e),
                     }
                 }
@@ -395,23 +429,79 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
             Pending::ToggleCleared(id) => {
                 if let Some(t) = doc.book.txn(id) {
                     let next = if t.status == Status::Uncleared { Status::Cleared } else { Status::Uncleared };
-                    if t.status != Status::Reconciled {
-                        let _ = doc.apply(crate::i18n::t("mark cleared"), |b| b.set_status(id, next).map(|_| Outcome::Done));
+                    let mut refused = false;
+                    let _ = doc.apply(crate::i18n::t("mark cleared"), |b| {
+                        b.set_status(id, next).inspect_err(|e| refused = *e == EditError::Reconciled).map(|_| Outcome::Done)
+                    });
+                    if refused {
+                        st.unreconcile = Some(Unreconcile::Only(id));
                     }
                 }
             }
-            Pending::Reconcile(ids, status) => {
-                let n = ids.len();
-                let label = if status == Status::Reconciled { "reconcile" } else { crate::i18n::t("mark cleared") };
-                match doc.apply(label, |b| {
-                    for id in &ids {
-                        b.set_status(*id, status)?;
+            Pending::AskUnreconcile(id) => st.unreconcile = Some(Unreconcile::Only(id)),
+            Pending::ConfirmUnreconcile => {
+                let Some(u) = st.unreconcile.take() else { continue };
+                let f = st.form.as_mut().expect("form");
+                // Every Reconciled Leg of the group goes back to Cleared, and
+                // the refused change is made, in one undo step.
+                let unreconcile_all = |b: &mut mny_model::Book, id: TxnId| b.reconciled_legs(id).into_iter().try_for_each(|l| b.unreconcile(l));
+                match u {
+                    Unreconcile::Only(id) => {
+                        match doc.apply(crate::i18n::t("unreconcile"), |b| b.unreconcile(id).map(|_| Outcome::Done)) {
+                            Ok(_) => action = Some(Action::Toast(crate::i18n::t("Transaction unreconciled — Ctrl+Z to undo.").into())),
+                            Err(e) => action = Some(Action::Toast(e)),
+                        }
+                        // A form showing it must show its new status.
+                        if f.editing == Some(id)
+                            && let Ok(input) = doc.book.input_for(id)
+                        {
+                            *f = TxnForm::from_input(Some(id), &input, &doc.fmt);
+                        }
                     }
+                    Unreconcile::Edit(id, mut input) => {
+                        let result = doc.apply(crate::i18n::t("edit transaction"), |b| {
+                            unreconcile_all(b, id)?;
+                            if input.status == Status::Reconciled {
+                                input.status = Status::Cleared;
+                            }
+                            b.update_transaction(id, &input).map(|_| Outcome::Txn(id))
+                        });
+                        match result {
+                            Ok(_) => {
+                                st.selected = None;
+                                f.reset();
+                                f.date = input.date;
+                                st.scroll_to = Some(id);
+                            }
+                            Err(e) => f.error = Some(e),
+                        }
+                    }
+                    Unreconcile::Delete(id) => {
+                        match doc.apply(crate::i18n::t("delete transaction"), |b| {
+                            unreconcile_all(b, id)?;
+                            b.delete_transaction(id).map(|_| Outcome::Done)
+                        }) {
+                            Ok(_) => {
+                                st.selected = None;
+                                f.reset();
+                                action = Some(Action::Toast(crate::i18n::t("Transaction deleted — Ctrl+Z to undo.").into()));
+                            }
+                            Err(e) => f.error = Some(e),
+                        }
+                    }
+                }
+            }
+            Pending::Reconcile(finish) => {
+                let Some(rec) = st.reconcile.as_ref().map(|r| r.rec.clone()) else { continue };
+                let mut n = 0;
+                let label = if finish { "reconcile" } else { crate::i18n::t("mark cleared") };
+                match doc.apply(label, |b| {
+                    n = if finish { rec.finish(b)? } else { rec.postpone(b)? };
                     Ok(Outcome::Done)
                 }) {
                     Ok(_) => {
                         st.reconcile = None;
-                        action = Some(Action::Toast(if status == Status::Reconciled {
+                        action = Some(Action::Toast(if finish {
                             crate::trf!("Account reconciled: {n} transactions marked R.")
                         } else {
                             crate::i18n::t("Reconciliation postponed; checked transactions are marked cleared.").to_string()
@@ -442,8 +532,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterSta
 /// For a cash-side leg of an investment trade: (investment account, name).
 fn trade_owner(doc: &Doc, t: &Transaction) -> Option<(AccountId, String)> {
     let other = doc.book.account(t.transfer?)?;
-    let peer = doc.book.txn(t.peer?)?;
-    (other.kind == AccountKind::Investment && peer.trade.is_some()).then(|| (other.id, other.name.clone()))
+    let trade = doc.book.txn(t.other_leg?)?;
+    (other.kind == AccountKind::Investment && trade.trade.is_some()).then(|| (other.id, other.name.clone()))
 }
 
 /// Returns whether the loan details were asked for.
@@ -476,7 +566,9 @@ fn header(ui: &mut Ui, doc: &Doc, acct: &mny_model::Account) -> bool {
         });
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             ui.vertical(|ui| {
-                let value = book.account_value(acct_id);
+                // An ordinary register ends on its last running balance, future
+                // lines included; an investment account is valued as of the day.
+                let value = if acct.kind == AccountKind::Investment { book.account_value(acct_id, doc.as_of) } else { book.balance(acct_id) };
                 ui.with_layout(Layout::top_down(Align::Max), |ui| {
                     if acct.is_watch_list() {
                         ui.label(weak(ui, crate::i18n::t("Securities followed, no money held")).size(12.0));
@@ -487,8 +579,7 @@ fn header(ui: &mut Ui, doc: &Doc, acct: &mny_model::Account) -> bool {
                     ui.label(weak(ui, caption).size(12.0));
                     ui.label(money_rich(p, fmt, value, sym).size(24.0).strong());
                     if acct.kind != AccountKind::Investment {
-                        let cleared: Amount = acct.opening_balance
-                            + book.transactions_for(acct_id).filter(|t| t.status != Status::Uncleared).map(|t| t.amount).sum::<Amount>();
+                        let cleared = book.balances(acct_id).cleared;
                         ui.label(weak(ui, crate::trf!("Cleared: {}", fmt.money(cleared, sym))).size(12.0));
                     }
                 });
@@ -590,10 +681,15 @@ fn cell(ui: &mut Ui, doc: &Doc, t: &Transaction, balance: Amount, col: Col, edit
             } else {
                 RichText::new(m).strong().color(if m == crate::i18n::t("R") { p.positive } else { p.accent })
             };
-            let sense = if editable && t.status != Status::Reconciled { Sense::click() } else { Sense::hover() };
+            let sense = if editable { Sense::click() } else { Sense::hover() };
             let r = ui.add(egui::Label::new(text.size(11.5)).sense(sense));
-            if editable && t.status != Status::Reconciled {
-                return r.on_hover_text(crate::i18n::t("Click to mark cleared / not cleared")).clicked();
+            if editable {
+                let hint = if t.status == Status::Reconciled {
+                    crate::i18n::t("Reconciled: click to unreconcile")
+                } else {
+                    crate::i18n::t("Click to mark cleared / not cleared")
+                };
+                return r.on_hover_text(hint).clicked();
             }
         }
         Col::Payment if t.amount.cents() < 0 => right(ui, RichText::new(fmt.amount(t.amount.abs()))),
@@ -684,20 +780,18 @@ fn details(ui: &mut Ui, doc: &Doc, t: &Transaction) {
 
 // ---- reconciliation --------------------------------------------------------
 
+/// The reconcile dialog's state: the model's Reconciliation, plus the ending
+/// balance as typed.
 struct Reconcile {
-    date: NaiveDate,
+    rec: Reconciliation,
     /// Statement ending balance, as typed.
     ending: String,
-    /// Transactions ticked as on the statement.
-    checked: HashSet<TxnId>,
     error: Option<String>,
 }
 
 impl Reconcile {
     fn new(doc: &Doc, acct: AccountId) -> Self {
-        // Cleared entries start ticked, as in Money.
-        let checked = doc.book.transactions_for(acct).filter(|t| t.status == Status::Cleared).map(|t| t.id).collect();
-        Reconcile { date: doc.as_of, ending: String::new(), checked, error: None }
+        Reconcile { rec: Reconciliation::start(&doc.book, acct, doc.as_of, Amount::ZERO), ending: String::new(), error: None }
     }
 }
 
@@ -707,10 +801,9 @@ fn reconcile_dialog(ctx: &egui::Context, doc: &Doc, acct: AccountId, st: &mut Re
     let fmt = &doc.fmt;
     let sym = doc.sym(acct);
     let p = crate::theme::palette(ctx.global_style().visuals.dark_mode);
-    let opening: Amount = book.account(acct).map_or(Amount::ZERO, |a| a.opening_balance)
-        + book.transactions_for(acct).filter(|t| t.status == Status::Reconciled).map(|t| t.amount).sum::<Amount>();
-    let open_items: Vec<&Transaction> = book.transactions_for(acct).filter(|t| t.status != Status::Reconciled).collect();
-    let cleared: Amount = opening + open_items.iter().filter(|t| r.checked.contains(&t.id)).map(|t| t.amount).sum::<Amount>();
+    let opening = r.rec.opening_balance(book);
+    let open_items: Vec<&Transaction> = r.rec.open_items(book).collect();
+    let cleared = r.rec.cleared_total(book);
     let mut close = false;
     let res = forms::dialog(ctx, ("reconcile", acct), crate::i18n::t("⚖ Reconcile with a statement"), 640.0, |ui| {
         ui.label(weak(
@@ -721,7 +814,7 @@ fn reconcile_dialog(ctx: &egui::Context, doc: &Doc, acct: AccountId, st: &mut Re
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 forms::caption(ui, crate::i18n::t("Statement date"));
-                forms::date_edit(ui, "rec_date", crate::i18n::t("Statement date"), &mut r.date, fmt);
+                forms::date_edit(ui, "rec_date", crate::i18n::t("Statement date"), &mut r.rec.date, fmt);
             });
             ui.add_space(12.0);
             ui.vertical(|ui| {
@@ -742,29 +835,37 @@ fn reconcile_dialog(ctx: &egui::Context, doc: &Doc, acct: AccountId, st: &mut Re
         });
         ui.add_space(8.0);
         let target = Amount::parse(&r.ending);
+        if let Some(t) = target {
+            r.rec.ending = t;
+        }
         ui.horizontal(|ui| {
             if ui.small_button(crate::i18n::t("Tick all up to the statement date")).clicked() {
-                r.checked.extend(open_items.iter().filter(|t| t.date <= r.date).map(|t| t.id));
+                let date = r.rec.date;
+                for t in open_items.iter().filter(|t| t.date <= date) {
+                    // Every open item of the account can be ticked.
+                    let _ = r.rec.tick(book, t.id);
+                }
             }
             if ui.small_button(crate::i18n::t("Untick all")).clicked() {
-                r.checked.clear();
+                open_items.iter().for_each(|t| r.rec.untick(t.id));
             }
         });
         ui.add_space(4.0);
         egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
             egui::Grid::new("rec_items").num_columns(5).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
-                let shown: Vec<&Transaction> = open_items.iter().filter(|t| t.date <= r.date || r.checked.contains(&t.id)).copied().collect();
+                let shown: Vec<&Transaction> = open_items.iter().filter(|t| t.date <= r.rec.date || r.rec.is_ticked(t.id)).copied().collect();
                 for t in shown {
-                    let mut on = r.checked.contains(&t.id);
+                    let mut on = r.rec.is_ticked(t.id);
                     if ui
                         .checkbox(&mut on, "")
                         .accessible_name(crate::trf!("On statement: {} {}", fmt.date(t.date), book.payee_name(t.payee)))
                         .changed()
                     {
                         if on {
-                            r.checked.insert(t.id);
+                            // Only open items of the account are listed: the tick is accepted.
+                            let _ = r.rec.tick(book, t.id);
                         } else {
-                            r.checked.remove(&t.id);
+                            r.rec.untick(t.id);
                         }
                     }
                     ui.label(fmt.date(t.date));
@@ -777,7 +878,8 @@ fn reconcile_dialog(ctx: &egui::Context, doc: &Doc, acct: AccountId, st: &mut Re
         });
         ui.add_space(8.0);
         ui.separator();
-        let diff = target.map(|t| t - cleared);
+        let cleared = r.rec.cleared_total(book);
+        let diff = target.map(|_| r.rec.difference(book));
         ui.horizontal(|ui| {
             ui.label(weak(ui, crate::i18n::t("Cleared balance")));
             ui.label(RichText::new(fmt.money(cleared, sym)).strong());
@@ -792,15 +894,12 @@ fn reconcile_dialog(ctx: &egui::Context, doc: &Doc, acct: AccountId, st: &mut Re
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if ui.button(crate::i18n::t("Postpone")).on_hover_text(crate::i18n::t("Keep the ticks as 'cleared' and finish later")).clicked() {
-                let ids: Vec<TxnId> =
-                    open_items.iter().filter(|t| r.checked.contains(&t.id) && t.status == Status::Uncleared).map(|t| t.id).collect();
-                pending.push(Pending::Reconcile(ids, Status::Cleared));
+                pending.push(Pending::Reconcile(false));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let ready = diff.is_some_and(|d| d.cents() == 0);
+                let ready = target.is_some() && r.rec.matches(book);
                 if ui.add_enabled(ready, egui::Button::new(RichText::new(crate::i18n::t("Finish")).strong()).fill(p.accent_soft)).clicked() {
-                    let ids: Vec<TxnId> = open_items.iter().filter(|t| r.checked.contains(&t.id)).map(|t| t.id).collect();
-                    pending.push(Pending::Reconcile(ids, Status::Reconciled));
+                    pending.push(Pending::Reconcile(true));
                 }
                 close = ui.button(crate::i18n::t("Cancel")).clicked();
             });
@@ -808,6 +907,40 @@ fn reconcile_dialog(ctx: &egui::Context, doc: &Doc, acct: AccountId, st: &mut Re
     });
     if res.dismissed || close {
         st.reconcile = None;
+    }
+}
+
+/// Asks before an Unreconcile: alone, or to let a refused edit or delete through.
+fn unreconcile_dialog(ctx: &egui::Context, st: &mut RegisterState, pending: &mut Vec<Pending>) {
+    let Some(u) = &st.unreconcile else { return };
+    let (title, text, ok_text) = match u {
+        Unreconcile::Only(_) => (
+            crate::i18n::t("Unreconcile this transaction?"),
+            crate::i18n::t("It goes back to Cleared, so the balance you reconciled against your statement no longer includes it."),
+            crate::i18n::t("Unreconcile"),
+        ),
+        Unreconcile::Edit(..) => (
+            crate::i18n::t("Unreconcile and edit?"),
+            crate::i18n::t(
+                "This change would alter a reconciled transaction's amount, account or status. Unreconcile it (back to Cleared) and save the change?",
+            ),
+            crate::i18n::t("Unreconcile and save"),
+        ),
+        Unreconcile::Delete(_) => (
+            crate::i18n::t("Unreconcile and delete?"),
+            crate::i18n::t("This transaction is reconciled. Unreconcile it and delete it?"),
+            crate::i18n::t("Unreconcile and delete"),
+        ),
+    };
+    let mut answer = (false, false);
+    let res = forms::dialog(ctx, "unreconcile_dialog", title, 440.0, |ui| {
+        ui.label(text);
+        answer = forms::dialog_buttons(ui, ok_text);
+    });
+    if answer.0 {
+        pending.push(Pending::ConfirmUnreconcile);
+    } else if answer.1 || res.dismissed {
+        st.unreconcile = None;
     }
 }
 
@@ -923,12 +1056,12 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.label(weak(ui, crate::i18n::t("Securities")).size(12.0));
-                            ui.label(money_rich(p, fmt, book.securities_value(acct_id), sym).size(18.0).strong());
+                            ui.label(money_rich(p, fmt, book.securities_value(acct_id, doc.as_of), sym).size(18.0).strong());
                         });
                         ui.add_space(40.0);
                         ui.vertical(|ui| {
                             ui.label(weak(ui, crate::trf!("Cash — {}", cash.name)).size(12.0));
-                            ui.label(money_rich(p, fmt, book.balance(cash.id), doc.sym(cash.id)).size(18.0).strong());
+                            ui.label(money_rich(p, fmt, book.balance_on(cash.id, doc.as_of), doc.sym(cash.id)).size(18.0).strong());
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui.button(crate::i18n::t("Open cash register →")).clicked() {
@@ -942,7 +1075,7 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
             card(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 section_title(ui, crate::i18n::t("Holdings"));
-                let holdings = book.holdings(acct_id);
+                let holdings = open_positions(book, acct_id, doc.as_of);
                 if holdings.is_empty() {
                     ui.label(weak(ui, crate::i18n::t("No open positions.")));
                     return;
@@ -953,7 +1086,7 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                         crate::i18n::t("Quantity"),
                         crate::i18n::t("Last price"),
                         crate::i18n::t("Market value"),
-                        crate::i18n::t("Net cost"),
+                        crate::i18n::t("Cost"),
                         crate::i18n::t("Gain / loss"),
                     ] {
                         ui.label(weak(ui, h).size(12.0).strong());
@@ -963,8 +1096,8 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                         let name = book.security(h.security).map_or("?".to_string(), |s| s.name.clone());
                         ui.label(RichText::new(name).strong());
                         ui.label(trim_qty(h.quantity));
-                        match h.last_price {
-                            Some((d, px)) => ui.label(crate::trf!("{}  ({})", fmt.amount(Amount((px * 10_000.0).round() as i64)), fmt.date(d))),
+                        match h.price {
+                            Some((d, px)) => ui.label(crate::trf!("{}  ({})", fmt.amount(Amount::of_shares(1.0, px)), fmt.date(d))),
                             None => ui.label(weak(ui, "—")),
                         };
                         let mv = h.market_value();
@@ -972,11 +1105,12 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                             Some(v) => ui.label(money_rich(p, fmt, v, sym).strong()),
                             None => ui.label(weak(ui, crate::i18n::t("no price"))),
                         };
-                        ui.label(fmt.money(h.cost, sym));
+                        let cost = h.cost();
+                        ui.label(fmt.money(cost, sym));
                         match mv {
                             Some(v) => {
-                                let gain = v - h.cost;
-                                let pct = if h.cost.is_zero() { 0.0 } else { gain.to_f64() / h.cost.to_f64() * 100.0 };
+                                let gain = v - cost;
+                                let pct = if cost.is_zero() { 0.0 } else { gain.to_f64() / cost.to_f64() * 100.0 };
                                 ui.label(RichText::new(crate::trf!("{}  ({pct:+.1} %)", fmt.money(gain, sym))).color(widgets::signed_color(p, gain)))
                             }
                             None => ui.label(""),
@@ -1025,7 +1159,7 @@ fn investment(ui: &mut Ui, doc: &mut Doc, acct_id: AccountId, st: &mut RegisterS
                         let act = ui.add(egui::Label::new(label).sense(Sense::click()));
                         ui.label(t.security.and_then(|s| book.security(s)).map_or("", |s| s.name.as_str()));
                         ui.label(qty.filter(|q| *q != 0.0).map(trim_qty).unwrap_or_default());
-                        ui.label(px.filter(|x| *x != 0.0).map(|x| fmt.amount(Amount((x * 10_000.0).round() as i64))).unwrap_or_default());
+                        ui.label(px.filter(|x| *x != 0.0).map(|x| fmt.amount(Amount::of_shares(1.0, x))).unwrap_or_default());
                         // The action names the direction; show the cash amount unsigned.
                         ui.label(fmt.money(t.amount.abs(), sym));
                         ui.label(weak(ui, &t.memo));
@@ -1076,7 +1210,7 @@ fn trade_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut RegisterState) -> O
                 ui.end_row();
                 ui.label(weak(ui, crate::i18n::t("Security")));
                 ui.horizontal(|ui| {
-                    let mut secs: Vec<_> = book.securities.iter().collect();
+                    let mut secs: Vec<_> = book.securities().iter().collect();
                     secs.sort_by_key(|s| s.name.to_lowercase());
                     let text = book.security(f.security).map_or(crate::i18n::t("New security…").to_string(), |s| s.name.clone());
                     forms::combo(ui, "trade_sec", crate::i18n::t("Security"), text, 220.0, |ui| {
@@ -1112,7 +1246,7 @@ fn trade_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut RegisterState) -> O
                     }
                     let q = parse_number(&f.quantity).unwrap_or(0.0);
                     let px = parse_number(&f.price).unwrap_or(0.0);
-                    let gross = Amount((q * px * 10_000.0).round() as i64);
+                    let gross = Amount::of_shares(q, px);
                     let com = Amount::parse(&f.commission).unwrap_or_default();
                     let total = match f.action {
                         InvestAction::Buy => gross + com,
@@ -1255,4 +1389,45 @@ pub fn action_label(a: InvestAction) -> &'static str {
 pub fn trim_qty(q: f64) -> String {
     let s = crate::trf!("{q:.4}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use mny_model::{AccountInput, Book, NaiveDate};
+
+    use super::*;
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    fn add(doc: &mut Doc, acct: AccountId, date: NaiveDate, units: i64, memo: &str) {
+        let mut input = TxnInput::new(acct, date, Amount::from_units(units));
+        input.memo = memo.into();
+        doc.apply("txn", |b| b.add_transaction(&input).map(Outcome::Txn)).unwrap();
+    }
+
+    /// The register's cached rows name transactions, not places in the
+    /// book: rows cached before an edit that reorders the book still read
+    /// the transactions they were built from.
+    #[test]
+    fn cached_rows_keep_their_transactions_when_an_older_one_is_entered() {
+        let dir = std::env::temp_dir().join(format!("mrb-register-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut doc = Doc::create(&dir.join("Finances.mrb"), Book::new_empty(0x040C), None).unwrap();
+        let input = AccountInput::new("Compte courant", AccountKind::Bank);
+        let Ok(Outcome::Account(acct)) = doc.apply("account", |b| b.add_account(&input).map(Outcome::Account)) else { panic!("account") };
+        add(&mut doc, acct, d(2026, 3, 1), -40, "March");
+        add(&mut doc, acct, d(2026, 4, 1), -60, "April");
+        let cache = Cache::build(&doc, acct, "", PeriodPreset::AllDates, (acct, String::new(), PeriodPreset::AllDates, doc.revision));
+
+        add(&mut doc, acct, d(2026, 1, 1), -10, "January");
+
+        let rows: Vec<(String, Amount)> =
+            (0..cache.rows.len()).filter_map(|i| cache.row(&doc.book, i)).map(|(t, bal)| (t.memo.clone(), bal)).collect();
+        assert_eq!(rows, [("March".to_string(), Amount::from_units(-40)), ("April".to_string(), Amount::from_units(-100))]);
+        drop(doc);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -5,16 +5,13 @@ use std::hash::Hash;
 
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{self, Align, Id, Key, Layout, Modifiers, PopupCloseBehavior, Response, RichText, SetOpenCommand, Ui};
-use mny_model::{Account, AccountId, AccountKind, Book, CategoryId, CategoryKind, Target};
+use mny_model::report::PeriodPreset;
+use mny_model::search::fold;
+use mny_model::{Account, AccountId, Book, CategoryId, CategoryKind, Frequency, Target};
 
 use crate::fmt::Fmt;
 use crate::theme::pal;
 use crate::widgets::weak;
-
-/// Lower-cases and strips accents, for forgiving search.
-pub fn fold(s: &str) -> String {
-    mny_model::search::fold(s)
-}
 
 /// Field caption above an input.
 pub fn caption(ui: &mut Ui, text: &str) {
@@ -274,7 +271,7 @@ pub fn target_choices(book: &Book, transfers_from: Option<AccountId>, kind: Opti
     }
     if let Some(from) = transfers_from {
         let mut first = true;
-        for a in transfer_accounts(book, from) {
+        for a in book.transfer_targets(from) {
             out.push(Choice {
                 value: Target::Transfer(a.id),
                 label: crate::trf!("→ {}", a.name),
@@ -288,12 +285,9 @@ pub fn target_choices(book: &Book, transfers_from: Option<AccountId>, kind: Opti
     out
 }
 
-/// Accounts a transfer from `from` can go to: open, holding money, not
-/// `from` itself (investment accounts are reached through their cash).
-pub fn transfer_accounts(book: &Book, from: AccountId) -> Vec<&Account> {
-    let mut v: Vec<&Account> = book.accounts.iter().filter(|a| a.id != from && !a.closed && a.kind != AccountKind::Investment).collect();
-    v.sort_by_key(|a| (a.kind.group(), a.name.to_lowercase()));
-    v
+/// The model's frequency label, translated.
+pub fn frequency_label(f: Frequency) -> String {
+    crate::i18n::tr_dyn(&f.label())
 }
 
 /// Display text of a target.
@@ -353,6 +347,19 @@ pub fn combo<R>(
     let _ = r.response.accessible_name(name);
 }
 
+/// The label of a date preset, the same on every screen.
+pub fn preset_label(p: PeriodPreset) -> &'static str {
+    match p {
+        PeriodPreset::ThisMonth => crate::i18n::t("This month"),
+        PeriodPreset::LastMonth => crate::i18n::t("Last month"),
+        PeriodPreset::ThisYear => crate::i18n::t("This year"),
+        PeriodPreset::YearToDate => crate::i18n::t("Year to date"),
+        PeriodPreset::LastYear => crate::i18n::t("Last year"),
+        PeriodPreset::Last12Months => crate::i18n::t("Last 12 months"),
+        PeriodPreset::AllDates => crate::i18n::t("All dates"),
+    }
+}
+
 // ---- payee autocomplete ------------------------------------------------------
 
 /// Known payees matching `text`: prefix matches first (shortest first), then
@@ -364,7 +371,7 @@ fn payee_matches<'b>(book: &'b Book, text: &str) -> Vec<&'b str> {
     }
     let mut starts = Vec::new();
     let mut contains = Vec::new();
-    for p in book.payees.iter().filter(|p| !p.hidden) {
+    for p in book.payees().iter().filter(|p| !p.hidden) {
         let f = fold(&p.name);
         if f.starts_with(&needle) {
             starts.push(p.name.as_str());

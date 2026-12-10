@@ -4,7 +4,6 @@ use std::collections::HashMap;
 
 use chrono::NaiveDate;
 use eframe::egui::{self, Align, Layout, RichText, Ui};
-use mny_model::report::category_lines;
 use mny_model::{Amount, CategoryId, CategoryKind, PayeeId};
 
 use crate::app::{Action, Doc, Outcome};
@@ -54,39 +53,15 @@ pub fn categories(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Act
         let fmt = &doc.fmt;
         let p = pal(ui);
         let sym = doc.default_sym();
-        header(ui, crate::i18n::t("Categories"), &crate::trf!("{} categories", book.categories.iter().filter(|c| c.level > 0).count()));
+        header(ui, crate::i18n::t("Categories"), &crate::trf!("{} categories", book.categories().iter().filter(|c| c.level > 0).count()));
 
         // All-time totals, rolled up the tree.
-        let mut own: HashMap<CategoryId, (Amount, usize)> = HashMap::new();
-        for t in &book.transactions {
-            for (c, a) in category_lines(t) {
-                if let Some(c) = c {
-                    let e = own.entry(c).or_default();
-                    e.0 += a;
-                    e.1 += 1;
-                }
-            }
-        }
-        let mut rolled: HashMap<CategoryId, (Amount, usize)> = own.clone();
-        for (&c, &(a, n)) in &own {
-            let mut cur = book.category(c).and_then(|x| x.parent);
-            let mut guard = 0;
-            while let Some(pid) = cur {
-                let e = rolled.entry(pid).or_default();
-                e.0 += a;
-                e.1 += n;
-                cur = book.category(pid).and_then(|x| x.parent);
-                guard += 1;
-                if guard > 16 {
-                    break;
-                }
-            }
-        }
+        let rolled = book.category_totals();
 
         ui.add(egui::TextEdit::singleline(&mut st.cat_filter).hint_text(crate::i18n::t("🔍  Filter categories")).desired_width(280.0))
             .accessible_name(crate::i18n::t("Filter categories"));
         ui.add_space(8.0);
-        let needle = forms::fold(st.cat_filter.trim());
+        let needle = mny_model::search::fold(st.cat_filter.trim());
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for kind in [CategoryKind::Expense, CategoryKind::Income] {
@@ -117,10 +92,10 @@ pub fn categories(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Act
                         }
                         ui.end_row();
                         for (c, depth) in book.category_tree(Some(kind)) {
-                            if !needle.is_empty() && !forms::fold(&book.category_path(c.id)).contains(&needle) {
+                            if !needle.is_empty() && !mny_model::search::fold(&book.category_path(c.id)).contains(&needle) {
                                 continue;
                             }
-                            let (amt, n) = rolled.get(&c.id).copied().unwrap_or_default();
+                            let mny_model::Rollup { total: amt, count: n } = rolled.get(&c.id).copied().unwrap_or_default();
                             ui.horizontal(|ui| {
                                 ui.add_space(depth as f32 * 18.0);
                                 let mut text = RichText::new(&c.name);
@@ -308,10 +283,10 @@ pub fn payees(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Action>
         let fmt = &doc.fmt;
         let p = pal(ui);
         let sym = doc.default_sym();
-        header(ui, crate::i18n::t("Payees"), &crate::trf!("{} payees", book.payees.len()));
+        header(ui, crate::i18n::t("Payees"), &crate::trf!("{} payees", book.payees().len()));
 
         let mut stats: HashMap<PayeeId, (Amount, usize, NaiveDate)> = HashMap::new();
-        for t in &book.transactions {
+        for t in book.transactions() {
             if let Some(pid) = t.payee {
                 let e = stats.entry(pid).or_insert((Amount::ZERO, 0, t.date));
                 e.0 += t.amount;
@@ -322,11 +297,11 @@ pub fn payees(ui: &mut Ui, doc: &mut Doc, st: &mut ListsState) -> Option<Action>
         ui.add(egui::TextEdit::singleline(&mut st.payee_filter).hint_text(crate::i18n::t("🔍  Filter payees")).desired_width(280.0))
             .accessible_name(crate::i18n::t("Filter payees"));
         ui.add_space(8.0);
-        let needle = forms::fold(st.payee_filter.trim());
+        let needle = mny_model::search::fold(st.payee_filter.trim());
         let mut rows: Vec<_> = book
-            .payees
+            .payees()
             .iter()
-            .filter(|py| needle.is_empty() || forms::fold(&py.name).contains(&needle))
+            .filter(|py| needle.is_empty() || mny_model::search::fold(&py.name).contains(&needle))
             .map(|py| (py, stats.get(&py.id).copied()))
             .collect();
         rows.sort_by(|a, b| b.1.map_or(0, |s| s.1).cmp(&a.1.map_or(0, |s| s.1)).then(a.0.name.cmp(&b.0.name)));
@@ -403,7 +378,7 @@ fn payee_dialog(ctx: &egui::Context, doc: &mut Doc, st: &mut ListsState) {
                 PayeeMode::Merge(into) => {
                     ui.label(crate::trf!("Every transaction of “{old}” will use the payee you choose; “{old}” is then removed."));
                     ui.add_space(6.0);
-                    let choices: Vec<_> = book.payees.iter().filter(|p| p.id != d.id).map(|p| forms::Choice::new(p.id, p.name.clone())).collect();
+                    let choices: Vec<_> = book.payees().iter().filter(|p| p.id != d.id).map(|p| forms::Choice::new(p.id, p.name.clone())).collect();
                     let text = into.map_or(crate::i18n::t("choose…").to_string(), |i| book.payee_name(Some(i)).to_string());
                     if let Some(i) = forms::picker(ui, "payee_merge", crate::i18n::t("Merge into"), &text, &choices, 360.0) {
                         *into = Some(i);

@@ -1,14 +1,15 @@
 //! Prints account balances and a few report figures for a .mny file.
 //! Usage: cargo run -p mny-model --example summary -- FILE   (password: env MNY_PASSWORD)
 
-use mny_model::report::{AccountFilter, Period, by_category, monthly_cash_flow};
-use mny_model::{Book, CategoryKind};
+use mny_model::CategoryKind;
+use mny_model::report::{AccountFilter, by_category, monthly_cash_flow};
 
 fn main() {
     let path = std::env::args().nth(1).expect("usage: summary FILE");
     let pw = std::env::var("MNY_PASSWORD").ok();
     let t0 = std::time::Instant::now();
-    let book = match Book::open(&path, pw.as_deref()) {
+    let opened = mny_jet::Database::open(&path, pw.as_deref()).map_err(mny_model::LoadError::from);
+    let book = match opened.and_then(|db| mny_model::money::open(&db)) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: {e}");
@@ -18,13 +19,13 @@ fn main() {
     println!(
         "loaded in {:.1} ms: {} accounts, {} transactions, {} categories, {} payees, {} scheduled, {} budgets (skipped {})",
         t0.elapsed().as_secs_f64() * 1e3,
-        book.accounts.len(),
-        book.transactions.len(),
-        book.categories.len(),
-        book.payees.len(),
-        book.scheduled.len(),
-        book.budgets.len(),
-        book.skipped
+        book.accounts().len(),
+        book.transactions().len(),
+        book.categories().len(),
+        book.payees().len(),
+        book.scheduled().len(),
+        book.budgets().len(),
+        book.skipped()
     );
     for a in book.accounts_sorted() {
         let cur = book.account_currency(a.id).map_or("", |c| c.symbol());
@@ -37,9 +38,8 @@ fn main() {
             if a.closed { " [closed]" } else { "" }
         );
     }
-    if let Some((first, last)) = book.date_range() {
-        let p = Period { start: first, end: last };
-        println!("\nPeriod {first} .. {last}");
+    if let Some(p) = book.posted_period() {
+        println!("\nPeriod {} .. {}", p.start, p.end);
         println!("Top expense categories:");
         for c in by_category(&book, p, &AccountFilter::default(), CategoryKind::Expense, true).iter().take(8) {
             println!("  {:<36} {:>12}  ({} lines)", c.label, c.total.format(',', Some(' ')), c.count);

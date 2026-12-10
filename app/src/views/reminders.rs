@@ -26,7 +26,7 @@ fn horizon(doc: &Doc, days: u32) -> NaiveDate {
 /// Series overdue or due within `days` of the document's date.
 pub fn due(doc: &Doc, days: u32) -> Vec<&Scheduled> {
     let last = horizon(doc, days);
-    doc.book.scheduled.iter().filter(|s| s.due_by(last)).collect()
+    doc.book.scheduled().iter().filter(|s| s.due_by(last)).collect()
 }
 
 /// The reminder settings the dialog changes.

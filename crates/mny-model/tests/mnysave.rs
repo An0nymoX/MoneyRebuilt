@@ -1,21 +1,11 @@
-//! Writing edits back into a Money file (Money 2005's sample; skipped if absent).
+//! Writing edits back into a Money file (needs Money 2005's sample.mny:
+//! run with `--include-ignored`).
 
-use mny_model::mnysave::save_to_money;
-use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, LineInput, NaiveDate, ScheduleEnd, ScheduleInput, Target, TxnInput};
+mod common;
 
-const SAMPLE: &str = r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny";
-
-fn sample() -> Option<mny_jet::Database> {
-    if !std::path::Path::new(SAMPLE).exists() {
-        eprintln!("sample.mny not found; skipping");
-        return None;
-    }
-    Some(mny_jet::Database::open(SAMPLE, None).unwrap())
-}
-
-fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-}
+use common::{cat, d, eur, sample_db};
+use mny_model::money::{self, MnySaveError};
+use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, LineInput, ScheduleEnd, ScheduleInput, Target, TxnInput, store};
 
 /// Money's handle counters, as (object type, next id).
 fn counters(db: &mny_jet::Database) -> Vec<(i32, i32)> {
@@ -27,10 +17,11 @@ fn counters(db: &mny_jet::Database) -> Vec<(i32, i32)> {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn saving_without_changes_keeps_every_table() {
-    let Some(db) = sample() else { return };
-    let book = Book::from_database(&db).unwrap();
-    let back = save_to_money(&db, &book).unwrap();
+    let db = sample_db();
+    let book = money::open(&db).unwrap();
+    let back = money::save(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
     let (c0, c1) = (counters(&db), counters(&back));
     for (a, b) in c0.iter().zip(&c1) {
@@ -46,15 +37,16 @@ fn saving_without_changes_keeps_every_table() {
 }
 
 #[test]
+#[ignore = "needs Money 2005 sample.mny"]
 fn edits_are_written_and_read_back() {
-    let Some(db) = sample() else { return };
-    let mut book = Book::from_database(&db).unwrap();
+    let db = sample_db();
+    let mut book = money::open(&db).unwrap();
     let before = counters(&db);
     let chk = 2; // Compte courant
     let livret = 3;
 
     // A payment with a new payee and a new category.
-    let food = book.categories.iter().find(|c| c.name == "Alimentation").unwrap().id;
+    let food = book.categories().iter().find(|c| c.name == "Alimentation").unwrap().id;
     let bakery = book.add_category(food, "Boulangerie").unwrap();
     let mut p = TxnInput::new(chk, d(2004, 9, 3), Amount::from_units(-12));
     p.payee = "Boulangerie du Coin".into();
@@ -78,13 +70,13 @@ fn edits_are_written_and_read_back() {
     book.add_transaction(&x).unwrap();
 
     // Edit an existing transaction, delete another.
-    let existing = book.transactions.iter().find(|t| t.account == chk && !t.is_split() && !t.is_transfer() && t.trade.is_none()).unwrap().id;
+    let existing = book.transactions().iter().find(|t| t.account == chk && !t.is_split() && !t.is_transfer() && t.trade.is_none()).unwrap().id;
     let mut e = book.input_for(existing).unwrap();
     e.amount += Amount::from_units(-1);
     e.memo = "modifié dans MoneyRebuilt".into();
     book.update_transaction(existing, &e).unwrap();
     let gone = book
-        .transactions
+        .transactions()
         .iter()
         .rev()
         .find(|t| t.account == chk && t.date < d(2004, 9, 1) && !t.is_split() && !t.is_transfer() && t.id != existing)
@@ -109,21 +101,21 @@ fn edits_are_written_and_read_back() {
     .unwrap();
     let budget = book.default_budget().unwrap().id;
     book.set_budget_item(budget, bakery, Amount::from_units(60), Frequency::MONTHLY).unwrap();
-    let sec = book.securities[0].id;
+    let sec = book.securities()[0].id;
     book.set_price(sec, d(2004, 9, 30), 123.45).unwrap();
-    let payee = book.payees[0].id;
+    let payee = book.payees()[0].id;
     book.rename_payee(payee, "Payee renommé").unwrap();
 
     // Save: the module reads its result back and compares it with the book.
-    let back = save_to_money(&db, &book).unwrap();
+    let back = money::save(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
     assert!(back.verify().unwrap().is_empty());
-    let reread = Book::from_database(&back).unwrap();
-    assert_eq!(reread.transactions.len(), book.transactions.len());
-    assert!(reread.accounts.iter().any(|a| a.name == "Livret Jeune" && a.opening_balance == Amount::from_units(150)));
-    assert!(reread.payees.iter().any(|p| p.name == "Boulangerie du Coin"));
-    for a in &book.accounts {
-        let same = reread.accounts.iter().find(|r| r.name == a.name).unwrap();
+    let reread = money::open(&back).unwrap();
+    assert_eq!(reread.transactions().len(), book.transactions().len());
+    assert!(reread.accounts().iter().any(|a| a.name == "Livret Jeune" && a.opening_balance == Amount::from_units(150)));
+    assert!(reread.payees().iter().any(|p| p.name == "Boulangerie du Coin"));
+    for a in book.accounts() {
+        let same = reread.accounts().iter().find(|r| r.name == a.name).unwrap();
         assert_eq!(reread.balance(same.id), book.balance(a.id), "balance of {}", a.name);
     }
     // New ids come after Money's counters, which advanced.
@@ -131,14 +123,14 @@ fn edits_are_written_and_read_back() {
     let next = |c: &[(i32, i32)], k: i32| c.iter().find(|p| p.0 == k).unwrap().1;
     assert!(next(&after, -4036) > next(&before, -4036), "transaction counter");
     assert!(next(&after, -4000) > next(&before, -4000), "account counter");
-    let new_txn = reread.transactions.iter().find(|t| t.memo == "pain et croissants").unwrap();
+    let new_txn = reread.transactions().iter().find(|t| t.memo == "pain et croissants").unwrap();
     assert!(new_txn.id >= next(&before, -4036), "new transaction id {} after Money's counter", new_txn.id);
     assert_eq!(new_txn.number, "6400");
     let _ = (pay_id, new_acct);
 
     // Money's cached account balances (shown in its account list) follow the edits.
-    assert!(mny_model::mnysave::balance_cache_mismatches(&back, &reread).unwrap().is_empty());
-    assert!(mny_model::mnysave::balance_cache_mismatches(&back, &book).is_ok());
+    assert!(money::balance_cache_mismatches(&back, &reread).unwrap().is_empty());
+    assert!(money::balance_cache_mismatches(&back, &book).is_ok());
     // Independently: the sample's mask decodes every cache to the account's total.
     let x = back.table("XACCT").unwrap();
     let mut checked = 0;
@@ -155,8 +147,93 @@ fn edits_are_written_and_read_back() {
     let mut q = TxnInput::new(chk, d(2004, 9, 6), Amount::from_units(-3));
     q.payee = "Boulangerie du Coin".into();
     again.add_transaction(&q).unwrap();
-    let back2 = save_to_money(&back, &again).unwrap();
+    let back2 = money::save(&back, &again).unwrap();
     let back2 = mny_jet::Database::from_bytes(back2.bytes().to_vec(), None).unwrap();
     assert!(back2.verify().unwrap().is_empty());
-    assert_eq!(Book::from_database(&back2).unwrap().transactions.len(), again.transactions.len());
+    assert_eq!(money::open(&back2).unwrap().transactions().len(), again.transactions().len());
+}
+
+#[test]
+#[ignore = "needs Money 2005 sample.mny"]
+fn every_edited_field_is_saved_and_read_back() {
+    let db = sample_db();
+    let mut book = money::open(&db).unwrap();
+    let chk = 2; // Compte courant
+
+    // Account details.
+    let mut a = AccountInput::from_account(book.account(chk).unwrap());
+    a.favorite = !a.favorite;
+    a.credit_limit = Some(eur(1_500));
+    a.number = "FR76 1234".into();
+    a.comment = "compte principal".into();
+    book.update_account(chk, &a).unwrap();
+
+    // A check number.
+    let mut p = TxnInput::new(chk, d(2004, 9, 3), eur(-12));
+    p.number = "6401".into();
+    let numbered = book.add_transaction(&p).unwrap();
+
+    // Loan terms.
+    let car = book.accounts().iter().find(|a| a.name == "Crédit Auto").unwrap().id;
+    let mut terms = book.account(car).unwrap().loan.clone().unwrap();
+    terms.rate = 3.25;
+    let start = book.loan_status(car, d(2004, 8, 15)).unwrap().plan[0].date;
+    let principal = -book.account(car).unwrap().opening_balance;
+    book.update_loan(car, principal, start, &terms).unwrap();
+
+    // Auto-enter days of a scheduled transaction.
+    let mut rent = TxnInput::new(chk, d(2004, 10, 1), eur(-500));
+    rent.payee = "Agence".into();
+    let series = book
+        .add_scheduled(&ScheduleInput {
+            txn: rent,
+            frequency: Frequency::MONTHLY,
+            start: d(2004, 10, 1),
+            end: ScheduleEnd::Never,
+            auto_enter: Some(4),
+        })
+        .unwrap();
+
+    // Tax-related.
+    let food = cat(&book, "Alimentation");
+    book.set_category_tax_related(food, true).unwrap();
+
+    // A budget's per-month amounts and dates.
+    let budget = book.default_budget().unwrap().id;
+    book.set_budget_item(budget, food, eur(300), Frequency::MONTHLY).unwrap();
+    book.set_budget_period(budget, Some(d(2004, 1, 1)), Some(d(2004, 12, 31))).unwrap();
+    book.set_budget_month(budget, food, 12, Some(eur(450))).unwrap();
+
+    // The save checks the whole book; the reopened book has every edit.
+    let back = money::save(&db, &book).unwrap();
+    let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
+    let reread = money::open(&back).unwrap();
+    assert_eq!(reread.account(chk), book.account(chk));
+    assert_eq!(reread.account(chk).unwrap().comment, "compte principal");
+    assert_eq!(reread.account(car).unwrap().loan.as_ref().unwrap().rate, 3.25);
+    assert_eq!(reread.txn(numbered).unwrap().number, "6401");
+    let saved = |b: &Book| b.scheduled().iter().find(|s| s.id == series).cloned().unwrap();
+    assert_eq!(saved(&reread), saved(&book));
+    assert_eq!(saved(&reread).auto_enter, Some(4));
+    assert!(reread.categories().iter().find(|c| c.id == food).unwrap().tax_related);
+    let budget_of = |b: &Book| b.budgets().iter().find(|x| x.id == budget).cloned().unwrap();
+    assert_eq!(budget_of(&reread).start, Some(d(2004, 1, 1)));
+    assert_eq!(budget_of(&reread).end, Some(d(2004, 12, 31)));
+    let month = |b: &Book| budget_of(b).items.iter().find(|i| i.category == Some(food)).unwrap().monthly[11];
+    assert_eq!(month(&reread), Some(eur(-450)));
+}
+
+#[test]
+#[ignore = "needs Money 2005 sample.mny"]
+fn a_field_the_save_loses_is_refused_by_name() {
+    let db = sample_db();
+    // The saver never writes currencies: a changed name cannot survive.
+    // Nothing edits a currency, so the change is made in a native file.
+    let mut file: serde_json::Value = serde_json::from_slice(&store::to_bytes(&money::open(&db).unwrap(), None).unwrap()).unwrap();
+    file["book"]["currencies"][0]["name"] = "Monnaie inventée".into();
+    let book = store::from_bytes(&serde_json::to_vec(&file).unwrap(), None).unwrap();
+    let Err(MnySaveError::Mismatch(msg)) = money::save(&db, &book) else { panic!("the save must be refused") };
+    assert!(msg.contains("currenc"), "names the entity: {msg}");
+    assert!(msg.contains("name"), "names the field: {msg}");
+    assert!(msg.contains("Monnaie inventée"), "shows the value: {msg}");
 }

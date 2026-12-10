@@ -9,6 +9,7 @@ use chrono::{Datelike, NaiveDate};
 
 use crate::edit::{EditResult, LineInput, Target, TxnInput};
 use crate::report::Period;
+use crate::search::fold;
 use crate::*;
 
 /// Day/month order of dates in a QIF file (QIF does not say).
@@ -234,19 +235,6 @@ pub struct ImportRow {
 }
 
 impl Book {
-    /// Finds a category from a QIF path such as `Food:Groceries`
-    /// (case- and accent-insensitive; ` : ` or `:` separators).
-    pub fn category_from_path(&self, path: &str) -> Option<CategoryId> {
-        let want: Vec<String> = path.split(':').map(|p| fold(p.trim())).filter(|p| !p.is_empty()).collect();
-        if want.is_empty() {
-            return None;
-        }
-        self.categories.iter().filter(|c| c.level > 0).find_map(|c| {
-            let have: Vec<String> = self.category_path(c.id).split(':').map(|p| fold(p.trim())).collect();
-            (have == want).then_some(c.id)
-        })
-    }
-
     fn account_by_name(&self, name: &str) -> Option<AccountId> {
         let n = fold(name.trim());
         self.accounts.iter().find(|a| fold(&a.name) == n).map(|a| a.id)
@@ -300,7 +288,11 @@ impl Book {
             input.payee = i.payee.clone();
             input.memo = i.memo.clone();
             input.number = i.number.clone();
-            input.status = i.status.unwrap_or(Status::Cleared);
+            // Only finishing a Reconciliation marks a transaction Reconciled.
+            input.status = match i.status {
+                Some(Status::Uncleared) => Status::Uncleared,
+                _ => Status::Cleared,
+            };
             if i.splits.is_empty() {
                 input.target = r.target.clone();
             } else {
@@ -329,22 +321,6 @@ impl Book {
         }
         Ok(n)
     }
-}
-
-/// Lower-cases and strips common accents.
-fn fold(s: &str) -> String {
-    s.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ä' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ò' | 'ó' | 'ô' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            c => c,
-        })
-        .collect()
 }
 
 // ---- export ------------------------------------------------------------------

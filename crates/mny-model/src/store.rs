@@ -6,6 +6,7 @@
 //!
 //! Saves are atomic: the file is written next to the target and renamed.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -46,7 +47,75 @@ struct FileOut<'a> {
 struct FileIn {
     format: String,
     version: u32,
-    book: Book,
+    book: serde_json::Value,
+}
+
+/// Files written before ADR-0001 carry Money's raw bits: `flags` on accounts
+/// and transactions, and `status` on Scheduled transactions. The facts the
+/// model keeps are derived from them once, here, and the bits are dropped.
+fn upgrade_old_shape(book: &mut serde_json::Value) {
+    use serde_json::Value;
+    /// `ACCT.grfFlags`: Money's watch list.
+    const WATCH_LIST: u64 = 0x200;
+    /// `TRN.grftt`: the Mirror leg of a Transfer.
+    const TRANSFER_TO: u64 = 0x04;
+    fn take_flags(o: &mut serde_json::Map<String, Value>) -> Option<u64> {
+        o.remove("flags").and_then(|f| f.as_u64())
+    }
+    let mut upgrade_txn = |t: &mut Value| {
+        if let Some(o) = t.as_object_mut()
+            && let Some(f) = take_flags(o)
+        {
+            o.entry("mirror").or_insert(Value::Bool(f & TRANSFER_TO != 0));
+        }
+    };
+    if let Some(list) = book.get_mut("transactions").and_then(Value::as_array_mut) {
+        list.iter_mut().for_each(&mut upgrade_txn);
+        name_leg_links(list);
+    }
+    if let Some(list) = book.get_mut("scheduled").and_then(Value::as_array_mut) {
+        for s in list.iter_mut().filter_map(Value::as_object_mut) {
+            s.remove("status");
+            if let Some(t) = s.get_mut("template") {
+                upgrade_txn(t);
+            }
+        }
+    }
+    if let Some(list) = book.get_mut("accounts").and_then(Value::as_array_mut) {
+        for o in list.iter_mut().filter_map(Value::as_object_mut) {
+            if let Some(f) = take_flags(o) {
+                o.entry("watch_list").or_insert(Value::Bool(f & WATCH_LIST != 0));
+            }
+        }
+    }
+}
+
+/// Files written before the Leg links were named carry one `peer` field on
+/// transactions: the other Leg of a Transfer, or, on the Mirror leg of a
+/// split's transfer line, the split. It is the split when one of that
+/// transaction's lines links back here (split lines read their old `peer`
+/// as `other_leg` through a serde alias).
+fn name_leg_links(transactions: &mut [serde_json::Value]) {
+    use serde_json::Value;
+    let as_id = |v: Option<&Value>| v.and_then(Value::as_i64);
+    let mut split_lines: HashSet<(i64, i64)> = HashSet::new();
+    for t in transactions.iter() {
+        let Some(parent) = as_id(t.get("id")) else { continue };
+        for s in t.get("splits").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(leg) = as_id(s.get("peer").or_else(|| s.get("other_leg"))) {
+                split_lines.insert((parent, leg));
+            }
+        }
+    }
+    for o in transactions.iter_mut().filter_map(Value::as_object_mut) {
+        let Some(link) = o.remove("peer") else { continue };
+        let me = as_id(o.get("id"));
+        let field = match (as_id(Some(&link)), me) {
+            (Some(p), Some(me)) if split_lines.contains(&(p, me)) => "split_parent",
+            _ => "other_leg",
+        };
+        o.entry(field).or_insert(link);
+    }
 }
 
 fn derive_key(password: &str, salt: &[u8]) -> Result<[u8; 32], StoreError> {
@@ -164,12 +233,11 @@ pub fn open_bytes(data: &[u8], password: Option<&str>) -> Result<(Book, Option<S
     if file.version > VERSION {
         return Err(StoreError::TooNew(file.version));
     }
-    let mut book = file.book;
-    book.reindex();
-    for s in &mut book.scheduled {
-        s.refresh();
-    }
-    Ok((book, sealer))
+    let mut raw = file.book;
+    upgrade_old_shape(&mut raw);
+    let mut parts: crate::Parts = serde_json::from_value(raw).map_err(|e| StoreError::Format(e.to_string()))?;
+    crate::category_tree::repair(&mut parts.categories);
+    Ok((Book::from_parts(parts), sealer))
 }
 
 pub fn is_encrypted(path: &Path) -> std::io::Result<bool> {

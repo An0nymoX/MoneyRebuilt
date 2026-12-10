@@ -66,7 +66,7 @@ pub struct Doc {
 
 impl Doc {
     fn with_book(path: &Path, book: Book, db: Option<Arc<mny_jet::Database>>, editable: bool, load_ms: f64) -> Doc {
-        let fmt = Fmt::from_lcid(book.info.lcid);
+        let fmt = Fmt::from_lcid(book.info().lcid);
         let mut doc = Doc {
             path: path.to_path_buf(),
             db,
@@ -93,7 +93,7 @@ impl Doc {
     pub fn open_money(path: &Path, password: Option<&str>) -> Result<Doc, LoadError> {
         let t0 = Instant::now();
         let db = mny_jet::Database::open(path, password)?;
-        let book = Book::from_database(&db)?;
+        let book = mny_model::money::open(&db)?;
         Ok(Doc::with_book(path, book, Some(Arc::new(db)), false, t0.elapsed().as_secs_f64() * 1000.0))
     }
 
@@ -145,7 +145,7 @@ impl Doc {
     }
 
     pub fn default_sym(&self) -> &str {
-        self.book.info.default_currency.and_then(|c| self.book.currency(c)).map_or("", |c| c.symbol())
+        self.book.info().default_currency.and_then(|c| self.book.currency(c)).map_or("", |c| c.symbol())
     }
 
     pub fn file_name(&self) -> String {
@@ -154,7 +154,7 @@ impl Doc {
 
     fn refresh_as_of(&mut self) {
         let today = Local::now().date_naive();
-        let last = self.book.date_range().map(|r| r.1);
+        let last = self.book.posted_period().map(|p| p.end);
         (self.as_of, self.stale) = match last {
             Some(l) if !self.editable && l < today - chrono::Duration::days(45) => (l, true),
             _ => (today, false),
@@ -273,7 +273,7 @@ impl Doc {
             Some(db) => {
                 let db = Arc::clone(db);
                 Box::new(move || {
-                    let saved = mny_model::mnysave::save_to_money(&db, &book).map_err(|e| e.to_string())?;
+                    let saved = mny_model::money::save(&db, &book).map_err(|e| e.to_string())?;
                     store::write_atomic(&path, saved.bytes()).map_err(|e| e.to_string())?;
                     Ok(Some(Arc::new(saved)))
                 })
@@ -409,7 +409,7 @@ mod tests {
         add_account(&mut doc, "Livret A");
         settle(&mut doc);
         assert!(doc.save_error.is_none(), "{:?}", doc.save_error);
-        let names: Vec<String> = store::load(&path, None).unwrap().accounts.iter().map(|a| a.name.clone()).collect();
+        let names: Vec<String> = store::load(&path, None).unwrap().accounts().iter().map(|a| a.name.clone()).collect();
         assert_eq!(names, ["Compte courant", "Livret A"]);
         // Closing waits for a save in progress, then writes what is left.
         add_account(&mut doc, "PEL");
@@ -417,16 +417,14 @@ mod tests {
         doc.tick();
         add_account(&mut doc, "LDDS");
         drop(doc);
-        assert_eq!(store::load(&path, None).unwrap().accounts.len(), 4);
+        assert_eq!(store::load(&path, None).unwrap().accounts().len(), 4);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
+    #[ignore = "needs Money 2005 sample.mny"]
     fn money_file_saves_in_the_background() {
         let sample = Path::new(r"C:\Program Files (x86)\Microsoft Money 2005\sample.mny");
-        if !sample.exists() {
-            return;
-        }
         let dir = temp_dir("money");
         let path = dir.join("sample.mny");
         std::fs::copy(sample, &path).unwrap();
@@ -437,8 +435,8 @@ mod tests {
         settle(&mut doc);
         assert!(doc.save_error.is_none(), "{:?}", doc.save_error);
         assert!(!Arc::ptr_eq(&before, doc.db.as_ref().unwrap()), "the file as written replaces the one read");
-        let back = Book::from_database(&mny_jet::Database::open(&path, None).unwrap()).unwrap();
-        assert!(back.accounts.iter().any(|a| a.name == "Compte test"));
+        let back = mny_model::money::open(&mny_jet::Database::open(&path, None).unwrap()).unwrap();
+        assert!(back.accounts().iter().any(|a| a.name == "Compte test"));
         drop(doc);
         std::fs::remove_dir_all(&dir).ok();
     }

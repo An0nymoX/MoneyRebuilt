@@ -313,7 +313,7 @@ Checked with the real engine: a database created by Jet 4.0, rewritten by
 through every index by Jet, written into by Jet (inserts, updates,
 deletes), still enforces its unique index, compacts, and verifies clean.
 
-### Writing a Money file (`mny_model::mnysave`)
+### Writing a Money file (`mny_model::money::save`)
 * Money hands out ids from counters in `DHD.rgbNhdata` (pairs of
   object type, next id; 722 bytes in the sample, a 2-byte tail kept):
   `-4000` accounts, `-4005` categories, `-4021` payees, `-4028` securities,
@@ -355,6 +355,22 @@ encrypted with AES-256-GCM under an Argon2id key. Saves are atomic
 `<name> backups/` (the last 10). When the password is set, changed or
 removed, the backups the old key opens are rewritten with the new one;
 backups sealed with an even older password are left as they are.
+
+The model keeps none of Money's raw bits (ADR-0001): a transaction is an
+investment when it has a `trade`, a Transfer leg has `mirror` (`true` for
+the Mirror leg, Money's `grftt & 0x04`), an account has `watch_list`
+(`grfFlags & 0x200`), and Scheduled transactions have no `status` (`BILL.st`
+is kept from the Money row). Files written before this change carry `flags`
+on accounts and transactions and `status` on Scheduled transactions; when
+such a file opens, `mirror` and `watch_list` are derived once from `flags`,
+and both old fields are dropped.
+
+The two Legs of a Transfer point at each other through `other_leg`. For a
+split's transfer line, the line's `other_leg` is its Mirror leg, and that
+Leg's `split_parent` is the split. Files written before these links were
+named carry one `peer` field instead, on transactions and split lines; when
+such a file opens, a transaction's `peer` becomes `split_parent` when a line
+of that transaction links back to it, and `other_leg` otherwise.
 
 ## 6. Not yet covered
 * Older (pre-CryptoAPI, `flags & 6 == 0`) MSISAM encryption used by early

@@ -1,33 +1,29 @@
-//! Personal-finance domain model, loaded from a Money (.mny) database.
-//!
-//! Table/field semantics were recovered by reverse engineering Money 2005
-//! files (see `docs/FORMAT.md`). Key rules:
-//!
-//! * `TRN` holds every transaction line. `grftt` is a bit set:
-//!   `0x02/0x04` transfer, `0x10` investment, `0x20` split parent (holds the
-//!   total), `0x40` split child, `0x200000` scheduled-bill template.
-//! * Split children are attached to their parent through `TRN_SPLIT`, and are
-//!   not counted again in balances.
-//! * Templates (`frq != -1`) and lines without an account are not posted.
-//! * Account balance = `ACCT.amtOpen` + Σ posted top-level `TRN.amt`.
+//! Personal-finance domain model. A Book opens from and saves into a Money
+//! (.mny) file only through [`money::open`] and [`money::save`], and into
+//! MoneyRebuilt's own file through [`store`].
 
 mod amount;
+mod category_tree;
 mod defaults;
 pub mod edit;
 pub mod exchange;
 pub mod forecast;
-mod load;
 pub mod loan;
-pub mod mnysave;
+pub mod money;
+pub mod net_worth;
 pub mod performance;
+pub mod reconcile;
 pub mod report;
 pub mod search;
 pub mod store;
 
 pub use amount::Amount;
+pub use category_tree::{Rollup, category_lines};
 pub use chrono::NaiveDate;
 pub use edit::{AccountInput, EditError, LineInput, ScheduleEnd, ScheduleInput, Target, TradeInput, TxnInput};
-pub use load::LoadError;
+pub use money::LoadError;
+
+pub use net_worth::NetWorth;
 
 use std::collections::HashMap;
 
@@ -51,19 +47,6 @@ pub enum AccountKind {
 }
 
 impl AccountKind {
-    pub fn from_code(at: i32) -> Self {
-        match at {
-            0 => Self::Bank,
-            1 => Self::CreditCard,
-            2 => Self::Cash,
-            3 => Self::Asset,
-            4 => Self::Liability,
-            5 => Self::Investment,
-            6 => Self::Loan,
-            n => Self::Other(n),
-        }
-    }
-
     /// Sort order and grouping used in the account list.
     pub fn group(self) -> AccountGroup {
         match self {
@@ -91,7 +74,7 @@ impl AccountGroup {
     pub const ALL: [AccountGroup; 6] = [Self::Banking, Self::Credit, Self::Investments, Self::Assets, Self::Liabilities, Self::Other];
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Account {
     pub id: AccountId,
     pub name: String,
@@ -106,17 +89,19 @@ pub struct Account {
     pub credit_limit: Option<Amount>,
     pub number: String,
     pub comment: String,
-    /// Raw `ACCT.grfFlags`.
-    pub flags: u32,
+    /// Money's "securities to watch" list: an investment account that holds
+    /// no money.
+    #[serde(default)]
+    pub watch_list: bool,
     /// Terms of a loan (Money's loan wizard).
     #[serde(default)]
     pub loan: Option<loan::LoanTerms>,
 }
 
 impl Account {
-    /// Money's "securities to watch" list (`grfFlags & 0x200`): holds no money.
+    /// Money's "securities to watch" list: holds no money.
     pub fn is_watch_list(&self) -> bool {
-        self.kind == AccountKind::Investment && self.flags & 0x200 != 0
+        self.kind == AccountKind::Investment && self.watch_list
     }
 }
 
@@ -126,7 +111,7 @@ pub enum CategoryKind {
     Expense,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Category {
     pub id: CategoryId,
     pub name: String,
@@ -137,14 +122,14 @@ pub struct Category {
     pub tax_related: bool,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Payee {
     pub id: PayeeId,
     pub name: String,
     pub hidden: bool,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Currency {
     pub id: CurrencyId,
     pub name: String,
@@ -186,14 +171,6 @@ pub enum Status {
 }
 
 impl Status {
-    fn from_code(cs: i32) -> Self {
-        match cs {
-            1 => Self::Cleared,
-            2 => Self::Reconciled,
-            _ => Self::Uncleared,
-        }
-    }
-
     pub fn marker(self) -> &'static str {
         match self {
             Self::Uncleared => "",
@@ -204,34 +181,29 @@ impl Status {
 }
 
 /// One line of a split transaction.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Split {
     pub id: TxnId,
     pub category: Option<CategoryId>,
     pub transfer: Option<AccountId>,
-    /// The other leg of a transfer line (a transaction in `transfer`).
-    #[serde(default)]
-    pub peer: Option<TxnId>,
+    /// The other **Leg** of a transfer line: its Mirror leg, a transaction
+    /// in `transfer` whose `split_parent` is this line's transaction.
+    /// Files written before it was named call it `peer`.
+    #[serde(default, alias = "peer")]
+    pub other_leg: Option<TxnId>,
     pub amount: Amount,
     pub memo: String,
 }
 
-pub mod grftt {
-    pub const TRANSFER: u32 = 0x02;
-    pub const TRANSFER_TO: u32 = 0x04;
-    pub const INVESTMENT: u32 = 0x10;
-    pub const SPLIT_PARENT: u32 = 0x20;
-    pub const SPLIT_CHILD: u32 = 0x40;
-    /// Loan payment (principal/interest structure).
-    pub const LOAN_PAYMENT: u32 = 0x80;
-    /// Loan-payment *pattern* created by the loan wizard: its parent has no
-    /// account, it mirrors the scheduled payment, and it is never posted.
-    pub const LOAN_PATTERN: u32 = 0x4000;
-    pub const SCHEDULED: u32 = 0x20_0000;
+impl Split {
+    /// A split line with a `transfer` is always the Entered leg: the Mirror
+    /// leg is a transaction of its own in the other account.
+    pub fn leg(&self) -> Option<Leg> {
+        self.transfer.map(|_| Leg::Entered)
+    }
 }
 
-/// Investment action (`TRN.act`). Codes 1–3 are confirmed from data; the
-/// others follow the order of Money's action list and are inferred.
+/// Investment action. Its Money codes are in [`money::codes::invest_action`].
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum InvestAction {
     Buy,
@@ -247,21 +219,6 @@ pub enum InvestAction {
 }
 
 impl InvestAction {
-    pub fn from_code(act: i32) -> Self {
-        match act {
-            1 => Self::Buy,
-            2 => Self::Sell,
-            3 => Self::Dividend,
-            4 => Self::Interest,
-            5 => Self::ReturnOfCapital,
-            6 => Self::ReinvestDividend,
-            7 => Self::ReinvestInterest,
-            8 => Self::RemoveShares,
-            9 => Self::AddShares,
-            n => Self::Other(n),
-        }
-    }
-
     /// +1 adds shares, -1 removes them, 0 leaves the position unchanged.
     pub fn share_direction(self) -> i32 {
         match self {
@@ -273,7 +230,7 @@ impl InvestAction {
 }
 
 /// Trade details from `TRN_INV`.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq)]
 pub struct Trade {
     pub action: InvestAction,
     pub quantity: f64,
@@ -281,24 +238,7 @@ pub struct Trade {
     pub commission: Amount,
 }
 
-/// A position in one security within one investment account.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
-pub struct Holding {
-    pub account: AccountId,
-    pub security: SecurityId,
-    pub quantity: f64,
-    /// Net cash invested (buys minus sells).
-    pub cost: Amount,
-    pub last_price: Option<(NaiveDate, f64)>,
-}
-
-impl Holding {
-    pub fn market_value(&self) -> Option<Amount> {
-        self.last_price.map(|(_, p)| Amount((self.quantity * p * Amount::SCALE as f64).round() as i64))
-    }
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Transaction {
     pub trade: Option<Trade>,
     pub id: TxnId,
@@ -309,17 +249,34 @@ pub struct Transaction {
     pub category: Option<CategoryId>,
     /// Other side of a transfer.
     pub transfer: Option<AccountId>,
-    /// Linked transaction: the other leg of a transfer, or — for the leg of
-    /// a split line — the split's parent transaction.
+    /// The other **Leg** of this Transfer, when both Legs are transactions.
     #[serde(default)]
-    pub peer: Option<TxnId>,
+    pub other_leg: Option<TxnId>,
+    /// For the Mirror leg of a split's transfer line: the split transaction
+    /// whose line this Leg mirrors (that line's `other_leg` is this one).
+    /// Files written before these links were named store both this and
+    /// `other_leg` as `peer`; `store` tells them apart on load.
+    #[serde(default)]
+    pub split_parent: Option<TxnId>,
     pub memo: String,
     pub number: String,
     pub status: Status,
     pub splits: Vec<Split>,
     pub security: Option<SecurityId>,
-    /// Raw `grftt` flags, kept for features not modelled yet.
-    pub flags: u32,
+    /// This is the **Mirror leg** of its Transfer (created in the other
+    /// account); a transaction with a `transfer` that is not is the
+    /// **Entered leg**.
+    #[serde(default)]
+    pub mirror: bool,
+}
+
+/// The side of a **Transfer** a transaction or split line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leg {
+    /// The Leg the user typed.
+    Entered,
+    /// The Leg created in the other account to match the Entered leg.
+    Mirror,
 }
 
 impl Transaction {
@@ -329,8 +286,13 @@ impl Transaction {
     pub fn is_transfer(&self) -> bool {
         self.transfer.is_some()
     }
+    /// An investment transaction: one that carries a trade.
     pub fn is_investment(&self) -> bool {
-        self.flags & grftt::INVESTMENT != 0
+        self.trade.is_some()
+    }
+    /// Which Leg of a Transfer this is; `None` when it is not one.
+    pub fn leg(&self) -> Option<Leg> {
+        self.transfer.map(|_| if self.mirror { Leg::Mirror } else { Leg::Entered })
     }
 }
 
@@ -339,7 +301,7 @@ impl Transaction {
 /// Money anchors a series on its first occurrence (`BILL.dt`) and records
 /// progress as the index of the next unpaid occurrence (`iinstNextUnpaid`),
 /// so the next due date is `dt` advanced by that many periods.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Scheduled {
     pub id: i32,
     pub template: Transaction,
@@ -353,8 +315,6 @@ pub struct Scheduled {
     pub end_date: Option<NaiveDate>,
     /// Total number of occurrences (`cInstMax`), if limited.
     pub max_count: Option<i32>,
-    /// Raw `BILL.st`.
-    pub status: i32,
     pub finished: bool,
     /// Recorded automatically this many days before each due date
     /// (`BILL.cDaysAutoEnter`; -1 there when recorded by hand).
@@ -472,8 +432,10 @@ impl Frequency {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self.code {
+    /// English label, the same on every screen ("Monthly", "Every 2 weeks").
+    /// A multiplier without a name of its own reads "Every 3 × weekly".
+    pub fn label(self) -> String {
+        let unit = match self.code {
             0 => "once",
             1 => "daily",
             2 => "weekly",
@@ -481,11 +443,32 @@ impl Frequency {
             4 => "quarterly",
             5 => "yearly",
             _ => "custom",
-        }
+        };
+        let n = if self.count > 0.0 { self.count } else { 1.0 };
+        let named = |c: f64| (n - c).abs() < 1e-9;
+        let name = match self.code {
+            0 => Some("Once"),
+            _ if named(1.0) => Some(match self.code {
+                1 => "Daily",
+                2 => "Weekly",
+                3 => "Monthly",
+                4 => "Quarterly",
+                5 => "Yearly",
+                _ => "Custom",
+            }),
+            2 if named(2.0) => Some("Every 2 weeks"),
+            2 if named(4.0) => Some("Every 4 weeks"),
+            3 if named(2.0) => Some("Every 2 months"),
+            3 if named(4.0) => Some("Every 4 months"),
+            3 if named(6.0) => Some("Every 6 months"),
+            5 if named(2.0) => Some("Every 2 years"),
+            _ => None,
+        };
+        name.map_or_else(|| format!("Every {n} × {unit}"), str::to_string)
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct BudgetItem {
     pub category: Option<CategoryId>,
     pub name: String,
@@ -505,7 +488,7 @@ impl BudgetItem {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Budget {
     pub id: i32,
     /// Stored name; often empty in Money files.
@@ -538,7 +521,7 @@ impl Book {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub struct Security {
     pub id: SecurityId,
     pub name: String,
@@ -546,7 +529,7 @@ pub struct Security {
 }
 
 /// File-level settings from the `DHD` table.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Default)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Default, PartialEq)]
 pub struct FileInfo {
     pub default_currency: Option<CurrencyId>,
     pub lcid: Option<i32>,
@@ -561,29 +544,33 @@ pub struct FileInfo {
 }
 
 /// Everything loaded from one file, with lookup indexes.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Default)]
+///
+/// Outside the model a Book changes only through its edits, which keep the
+/// indexes and the order of transactions right. The file formats build one
+/// with [`Book::from_parts`], which re-indexes. Its serialized shape (the
+/// native file) is the one [`Parts`] reads back.
+#[derive(Debug, serde::Serialize, Clone, Default)]
 pub struct Book {
-    pub info: FileInfo,
-    pub accounts: Vec<Account>,
-    pub categories: Vec<Category>,
-    pub payees: Vec<Payee>,
-    pub currencies: Vec<Currency>,
+    pub(crate) info: FileInfo,
+    pub(crate) accounts: Vec<Account>,
+    pub(crate) categories: Vec<Category>,
+    pub(crate) payees: Vec<Payee>,
+    pub(crate) currencies: Vec<Currency>,
     /// Posted, top-level transactions sorted by (date, id).
-    pub transactions: Vec<Transaction>,
-    pub scheduled: Vec<Scheduled>,
-    pub budgets: Vec<Budget>,
-    pub securities: Vec<Security>,
+    pub(crate) transactions: Vec<Transaction>,
+    pub(crate) scheduled: Vec<Scheduled>,
+    pub(crate) budgets: Vec<Budget>,
+    pub(crate) securities: Vec<Security>,
     /// Price history per security, sorted by date.
-    pub prices: HashMap<SecurityId, Vec<(NaiveDate, f64)>>,
+    pub(crate) prices: HashMap<SecurityId, Vec<(NaiveDate, f64)>>,
     /// Exchange rates: (from, to) -> (date, rate) meaning 1 `from` = rate `to`.
-    #[serde(with = "pair_map")]
-    pub rates: HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)>,
+    #[serde(serialize_with = "pair_map::serialize")]
+    pub(crate) rates: HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)>,
     /// Next identifier for transactions, split lines and templates.
-    #[serde(default)]
-    pub next_txn_id: TxnId,
+    pub(crate) next_txn_id: TxnId,
     /// Lines skipped while loading (orphans, unknown accounts).
     #[serde(skip)]
-    pub skipped: usize,
+    pub(crate) skipped: usize,
 
     #[serde(skip)]
     acct_idx: HashMap<AccountId, usize>,
@@ -595,6 +582,31 @@ pub struct Book {
     crnc_idx: HashMap<CurrencyId, usize>,
     #[serde(skip)]
     txn_idx: HashMap<TxnId, usize>,
+}
+
+/// What a Book is made of, without its indexes: what the file formats fill
+/// in before [`Book::from_parts`] builds the Book. Reads the native file's
+/// shape, which [`Book`] writes.
+#[derive(Debug, serde::Deserialize, Default)]
+pub(crate) struct Parts {
+    pub(crate) info: FileInfo,
+    pub(crate) accounts: Vec<Account>,
+    pub(crate) categories: Vec<Category>,
+    pub(crate) payees: Vec<Payee>,
+    pub(crate) currencies: Vec<Currency>,
+    /// Posted, top-level transactions, in any order.
+    pub(crate) transactions: Vec<Transaction>,
+    pub(crate) scheduled: Vec<Scheduled>,
+    pub(crate) budgets: Vec<Budget>,
+    pub(crate) securities: Vec<Security>,
+    pub(crate) prices: HashMap<SecurityId, Vec<(NaiveDate, f64)>>,
+    #[serde(deserialize_with = "pair_map::deserialize")]
+    pub(crate) rates: HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)>,
+    /// At least this; raised past every transaction id in use.
+    #[serde(default)]
+    pub(crate) next_txn_id: TxnId,
+    #[serde(skip)]
+    pub(crate) skipped: usize,
 }
 
 /// Serialises a map with tuple keys as a list (JSON keys must be strings).
@@ -620,19 +632,68 @@ mod pair_map {
 }
 
 impl Book {
-    /// Opens and loads a `.mny` file.
-    pub fn open(path: impl AsRef<std::path::Path>, password: Option<&str>) -> Result<Book, LoadError> {
-        let db = mny_jet::Database::open(path, password)?;
-        load::load(&db)
+    /// Builds a Book from its parts: sorts the transactions (by date, then
+    /// id) and builds the indexes.
+    pub(crate) fn from_parts(p: Parts) -> Book {
+        let Parts {
+            info,
+            accounts,
+            categories,
+            payees,
+            currencies,
+            transactions,
+            scheduled,
+            budgets,
+            securities,
+            prices,
+            rates,
+            next_txn_id,
+            skipped,
+        } = p;
+        let mut book = Book {
+            info,
+            accounts,
+            categories,
+            payees,
+            currencies,
+            transactions,
+            scheduled,
+            budgets,
+            securities,
+            prices,
+            rates,
+            next_txn_id,
+            skipped,
+            ..Book::default()
+        };
+        book.reindex();
+        book
     }
 
-    pub fn from_database(db: &mny_jet::Database) -> Result<Book, LoadError> {
-        load::load(db)
+    /// The parts of this Book, to change and build another from.
+    pub(crate) fn into_parts(self) -> Parts {
+        let Book {
+            info,
+            accounts,
+            categories,
+            payees,
+            currencies,
+            transactions,
+            scheduled,
+            budgets,
+            securities,
+            prices,
+            rates,
+            next_txn_id,
+            skipped,
+            ..
+        } = self;
+        Parts { info, accounts, categories, payees, currencies, transactions, scheduled, budgets, securities, prices, rates, next_txn_id, skipped }
     }
 
-    /// Re-sorts transactions and rebuilds lookup indexes; called after
-    /// loading and after every edit.
-    pub fn reindex(&mut self) {
+    /// Re-sorts transactions and rebuilds lookup indexes; called by
+    /// [`Book::from_parts`] and after every edit.
+    pub(crate) fn reindex(&mut self) {
         self.transactions.sort_by_key(|t| (t.date, t.id));
         self.acct_idx = self.accounts.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
         self.cat_idx = self.categories.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
@@ -647,6 +708,49 @@ impl Book {
             .max()
             .unwrap_or(0);
         self.next_txn_id = self.next_txn_id.max(max + 1);
+    }
+
+    /// File-level settings: default currency, language, active budget.
+    pub fn info(&self) -> &FileInfo {
+        &self.info
+    }
+    pub fn accounts(&self) -> &[Account] {
+        &self.accounts
+    }
+    pub fn categories(&self) -> &[Category] {
+        &self.categories
+    }
+    pub fn payees(&self) -> &[Payee] {
+        &self.payees
+    }
+    pub fn currencies(&self) -> &[Currency] {
+        &self.currencies
+    }
+    /// Posted, top-level transactions sorted by (date, id).
+    pub fn transactions(&self) -> &[Transaction] {
+        &self.transactions
+    }
+    /// The **Scheduled transactions**.
+    pub fn scheduled(&self) -> &[Scheduled] {
+        &self.scheduled
+    }
+    pub fn budgets(&self) -> &[Budget] {
+        &self.budgets
+    }
+    pub fn securities(&self) -> &[Security] {
+        &self.securities
+    }
+    /// Price history per security, each sorted by date.
+    pub fn prices(&self) -> &HashMap<SecurityId, Vec<(NaiveDate, f64)>> {
+        &self.prices
+    }
+    /// Exchange rates: (from, to) -> (date, rate) meaning 1 `from` = rate `to`.
+    pub fn rates(&self) -> &HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)> {
+        &self.rates
+    }
+    /// Lines skipped while loading (orphans, unknown accounts).
+    pub fn skipped(&self) -> usize {
+        self.skipped
     }
 
     pub fn txn(&self, id: TxnId) -> Option<&Transaction> {
@@ -679,44 +783,6 @@ impl Book {
         id.and_then(|i| self.payee(i)).map_or("", |p| p.name.as_str())
     }
 
-    /// "Parent : Child" path, without the INCOME/EXPENSE root (a root itself
-    /// is named as such).
-    pub fn category_path(&self, id: CategoryId) -> String {
-        if let Some(c) = self.category(id).filter(|c| c.level == 0) {
-            return c.name.clone();
-        }
-        let mut parts = Vec::new();
-        let mut cur = self.category(id);
-        let mut guard = 0;
-        while let Some(c) = cur {
-            if c.level == 0 {
-                break;
-            }
-            parts.push(c.name.as_str());
-            cur = c.parent.and_then(|p| self.category(p));
-            guard += 1;
-            if guard > 16 {
-                break;
-            }
-        }
-        parts.reverse();
-        parts.join(" : ")
-    }
-
-    /// Top-level (level-1) ancestor of a category, for roll-up reports.
-    pub fn top_category(&self, id: CategoryId) -> Option<CategoryId> {
-        let mut cur = self.category(id)?;
-        let mut guard = 0;
-        while cur.level > 1 {
-            cur = self.category(cur.parent?)?;
-            guard += 1;
-            if guard > 16 {
-                return None;
-            }
-        }
-        (cur.level == 1).then_some(cur.id)
-    }
-
     /// Text shown in a register's category column.
     pub fn category_label(&self, t: &Transaction) -> String {
         if t.is_split() {
@@ -746,22 +812,35 @@ impl Book {
         open + self.transactions_for(acct).filter(|t| t.date <= date).map(|t| t.amount).sum::<Amount>()
     }
 
-    /// Register lines (indexes into `transactions`) with running balances.
-    pub fn register(&self, acct: AccountId) -> Vec<(usize, Amount)> {
+    /// Register lines in (date, id) order: each transaction's id with the
+    /// running balance after it. Ids stay valid when edits reorder the book.
+    pub fn register(&self, acct: AccountId) -> Vec<(TxnId, Amount)> {
         let mut bal = self.account(acct).map_or(Amount::ZERO, |a| a.opening_balance);
-        self.transactions
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.account == acct)
-            .map(|(i, t)| {
+        self.transactions_for(acct)
+            .map(|t| {
                 bal += t.amount;
-                (i, bal)
+                (t.id, bal)
             })
             .collect()
     }
 
     pub fn security(&self, id: SecurityId) -> Option<&Security> {
         self.securities.iter().find(|s| s.id == id)
+    }
+
+    /// The **Scheduled transaction** with this id.
+    pub fn scheduled_by_id(&self, id: i32) -> Option<&Scheduled> {
+        self.scheduled.iter().find(|s| s.id == id)
+    }
+
+    /// The budget with this id.
+    pub fn budget_by_id(&self, id: i32) -> Option<&Budget> {
+        self.budgets.iter().find(|b| b.id == id)
+    }
+
+    /// Price history of a security, sorted by date; empty when it has none.
+    pub fn prices_of(&self, sec: SecurityId) -> &[(NaiveDate, f64)] {
+        self.prices.get(&sec).map_or(&[], Vec::as_slice)
     }
 
     /// Converts using the most recent stored rate (direct or inverse).
@@ -782,14 +861,6 @@ impl Book {
         Some(Amount((amount.0 as f64 * factor).round() as i64))
     }
 
-    /// Account value in the file's default currency, if convertible.
-    pub fn account_value_default(&self, acct: AccountId) -> Option<Amount> {
-        let v = self.account_value(acct);
-        let from = self.account(acct)?.currency.or(self.info.default_currency)?;
-        let to = self.info.default_currency.unwrap_or(from);
-        self.convert(v, from, to)
-    }
-
     pub fn latest_price(&self, sec: SecurityId) -> Option<(NaiveDate, f64)> {
         self.prices.get(&sec).and_then(|v| v.last().copied())
     }
@@ -799,35 +870,6 @@ impl Book {
         let v = self.prices.get(&sec)?;
         let i = v.partition_point(|(d, _)| *d <= date);
         (i > 0).then(|| v[i - 1].1)
-    }
-
-    /// Open positions of an investment account.
-    pub fn holdings(&self, acct: AccountId) -> Vec<Holding> {
-        let mut map: HashMap<SecurityId, Holding> = HashMap::new();
-        for t in self.transactions_for(acct) {
-            let (Some(sec), Some(trade)) = (t.security, t.trade) else { continue };
-            let h = map.entry(sec).or_insert_with(|| Holding {
-                account: acct,
-                security: sec,
-                quantity: 0.0,
-                cost: Amount::ZERO,
-                last_price: self.latest_price(sec),
-            });
-            match trade.action.share_direction() {
-                1 => {
-                    h.quantity += trade.quantity;
-                    h.cost += t.amount;
-                }
-                -1 => {
-                    h.quantity -= trade.quantity;
-                    h.cost += t.amount;
-                }
-                _ => {}
-            }
-        }
-        let mut v: Vec<Holding> = map.into_values().filter(|h| h.quantity.abs() > 1e-9).collect();
-        v.sort_by_key(|h| h.security);
-        v
     }
 
     /// Cash account belonging to an investment account (Money's
@@ -848,21 +890,23 @@ impl Book {
         (self.investment_cash(owner) == Some(acct)).then_some(owner)
     }
 
-    /// Market value of an investment account's securities (falling back to
-    /// net cost when a price is missing).
-    pub fn securities_value(&self, acct: AccountId) -> Amount {
-        self.holdings(acct).iter().map(|h| h.market_value().unwrap_or(h.cost)).sum()
+    /// Value of an investment account's securities on `day`: the sum of its
+    /// open **Positions**' values (at **Cost** when a price is missing).
+    pub fn securities_value(&self, acct: AccountId, day: NaiveDate) -> Amount {
+        performance::open_positions(self, acct, day).iter().map(performance::Position::value).sum()
     }
 
-    /// Value shown for an account, as Money shows it: an investment account
-    /// is its securities plus its cash account; a watch list is worth nothing.
-    pub fn account_value(&self, acct: AccountId) -> Amount {
+    /// Value of an account at the end of `day`, in its own currency, as Money
+    /// shows it: an investment account is its securities plus its cash
+    /// account's balance on that day; a watch list is worth nothing; any
+    /// other account is its balance on that day.
+    pub fn account_value(&self, acct: AccountId, day: NaiveDate) -> Amount {
         match self.account(acct) {
             Some(a) if a.is_watch_list() => Amount::ZERO,
             Some(a) if a.kind == AccountKind::Investment => {
-                self.securities_value(acct) + self.investment_cash(acct).map_or(Amount::ZERO, |c| self.balance(c))
+                self.securities_value(acct, day) + self.investment_cash(acct).map_or(Amount::ZERO, |c| self.balance_on(c, day))
             }
-            _ => self.balance(acct),
+            _ => self.balance_on(acct, day),
         }
     }
 
@@ -879,8 +923,9 @@ impl Book {
         v
     }
 
-    /// Earliest and latest posted dates.
-    pub fn date_range(&self) -> Option<(NaiveDate, NaiveDate)> {
-        Some((self.transactions.first()?.date, self.transactions.last()?.date))
+    /// The [`Period`](report::Period) from the first posted transaction to the
+    /// last one; `None` on a Book without transactions.
+    pub fn posted_period(&self) -> Option<report::Period> {
+        Some(report::Period { start: self.transactions.first()?.date, end: self.transactions.last()?.date })
     }
 }
