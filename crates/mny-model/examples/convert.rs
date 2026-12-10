@@ -11,7 +11,8 @@ fn main() {
         std::process::exit(2);
     };
     let password = std::env::var("MNY_PASSWORD").ok();
-    let book = mny_model::Book::open(input, password.as_deref()).unwrap_or_else(|e| {
+    let opened = mny_jet::Database::open(input, password.as_deref()).map_err(mny_model::LoadError::from);
+    let book = opened.and_then(|db| mny_model::money::open(&db)).unwrap_or_else(|e| {
         eprintln!("cannot open {input}: {e}");
         std::process::exit(1);
     });

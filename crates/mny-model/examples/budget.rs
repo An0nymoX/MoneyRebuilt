@@ -1,12 +1,12 @@
 //! Prints a budget report. Usage: budget FILE [YYYY-MM] [BUDGET_ID]   (password: env MNY_PASSWORD)
 
-use mny_model::Book;
 use mny_model::report::{AccountFilter, Period, budget_report};
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().expect("usage: budget FILE [YYYY-MM] [BUDGET_ID]");
-    let book = Book::open(&path, std::env::var("MNY_PASSWORD").ok().as_deref()).expect("open");
+    let db = mny_jet::Database::open(&path, std::env::var("MNY_PASSWORD").ok().as_deref()).expect("open");
+    let book = mny_model::money::open(&db).expect("read");
     let (y, m) = args
         .next()
         .and_then(|s| {

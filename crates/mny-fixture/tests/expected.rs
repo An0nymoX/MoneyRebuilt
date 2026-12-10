@@ -25,7 +25,8 @@ fn fixture() -> &'static (Book, Expected) {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("big.mny");
         std::fs::write(&path, &f.bytes).unwrap();
-        let book = Book::open(&path, None).expect("fixture opens");
+        let db = mny_jet::Database::open(&path, None).expect("fixture opens");
+        let book = mny_model::money::open(&db).expect("fixture reads");
         (book, f.expected)
     })
 }

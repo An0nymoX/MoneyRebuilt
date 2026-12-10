@@ -3,6 +3,7 @@
 mod common;
 
 use common::{d, eur as u, sample_db};
+use mny_model::money;
 use mny_model::performance::{by_year, open_positions, portfolio, positions, totals, valuation_day, xirr};
 use mny_model::{AccountInput, AccountKind, Amount, Book, InvestAction, NaiveDate, TradeInput};
 
@@ -156,7 +157,7 @@ fn xirr_of_simple_flows() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn portfolio_of_money_sample() {
     let db = sample_db();
-    let book = Book::from_database(&db).unwrap();
+    let book = money::open(&db).unwrap();
     let day = valuation_day(&book, book.date_range().unwrap().1);
     let ps = portfolio(&book, day);
     assert!(!ps.is_empty());

@@ -5,7 +5,7 @@
 mod common;
 
 use common::{d, sample_db};
-use mny_model::mnysave::save_to_money;
+use mny_model::money;
 use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, NaiveDate, ScheduleEnd, ScheduleInput, TxnInput};
 
 fn series(b: &mut Book, acct: i32, start: NaiveDate, units: i64, payee: &str, auto_enter: Option<u32>, end: ScheduleEnd) -> i32 {
@@ -66,7 +66,7 @@ fn records_what_is_due_and_nothing_else() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn money_setting_is_read_and_written() {
     let db = sample_db();
-    let mut book = Book::from_database(&db).unwrap();
+    let mut book = money::open(&db).unwrap();
     // Money's sample: 6 bills by hand, 3 on the day, 1 three days ahead.
     let count = |b: &Book, v: Option<u32>| b.scheduled().iter().filter(|s| s.auto_enter == v).count();
     assert_eq!((count(&book, None), count(&book, Some(0)), count(&book, Some(3))), (6, 3, 1));
@@ -75,9 +75,9 @@ fn money_setting_is_read_and_written() {
     let mut input = book.schedule_input(first).unwrap();
     input.auto_enter = Some(5);
     book.update_scheduled(first, &input).unwrap();
-    let back = save_to_money(&db, &book).unwrap();
+    let back = money::save(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
-    let reread = Book::from_database(&back).unwrap();
+    let reread = money::open(&back).unwrap();
     assert_eq!(reread.scheduled().iter().find(|s| s.id == first).unwrap().auto_enter, Some(5));
     assert_eq!((count(&reread, None), count(&reread, Some(0)), count(&reread, Some(5))), (5, 3, 1));
     let raw: Vec<i32> = back.table("BILL").unwrap().rows(&back).unwrap().iter().map(|r| r.get("cDaysAutoEnter").as_i32().unwrap()).collect();

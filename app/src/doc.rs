@@ -93,7 +93,7 @@ impl Doc {
     pub fn open_money(path: &Path, password: Option<&str>) -> Result<Doc, LoadError> {
         let t0 = Instant::now();
         let db = mny_jet::Database::open(path, password)?;
-        let book = Book::from_database(&db)?;
+        let book = mny_model::money::open(&db)?;
         Ok(Doc::with_book(path, book, Some(Arc::new(db)), false, t0.elapsed().as_secs_f64() * 1000.0))
     }
 
@@ -273,7 +273,7 @@ impl Doc {
             Some(db) => {
                 let db = Arc::clone(db);
                 Box::new(move || {
-                    let saved = mny_model::mnysave::save_to_money(&db, &book).map_err(|e| e.to_string())?;
+                    let saved = mny_model::money::save(&db, &book).map_err(|e| e.to_string())?;
                     store::write_atomic(&path, saved.bytes()).map_err(|e| e.to_string())?;
                     Ok(Some(Arc::new(saved)))
                 })
@@ -435,7 +435,7 @@ mod tests {
         settle(&mut doc);
         assert!(doc.save_error.is_none(), "{:?}", doc.save_error);
         assert!(!Arc::ptr_eq(&before, doc.db.as_ref().unwrap()), "the file as written replaces the one read");
-        let back = Book::from_database(&mny_jet::Database::open(&path, None).unwrap()).unwrap();
+        let back = mny_model::money::open(&mny_jet::Database::open(&path, None).unwrap()).unwrap();
         assert!(back.accounts().iter().any(|a| a.name == "Compte test"));
         drop(doc);
         std::fs::remove_dir_all(&dir).ok();
