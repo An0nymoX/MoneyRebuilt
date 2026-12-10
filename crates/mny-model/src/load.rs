@@ -1,41 +1,14 @@
-//! Builds a [`Book`] from the raw Money tables.
+//! Decodes the Money tables not yet moved into their part of [`crate::money`].
 
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
-use mny_jet::{Database, Row, Value, ole_date_to_ymd_hms};
+use mny_jet::{Database, Row};
 
 use crate::*;
 
-#[derive(Debug, thiserror::Error)]
-pub enum LoadError {
-    #[error(transparent)]
-    Jet(#[from] mny_jet::Error),
-    #[error("this database is not a Money file (table {0} is missing)")]
-    MissingTable(&'static str),
-}
-
-pub(crate) fn date(v: &Value) -> Option<NaiveDate> {
-    let (y, m, d, ..) = ole_date_to_ymd_hms(v.as_date_serial()?)?;
-    NaiveDate::from_ymd_opt(y, m, d)
-}
-
-/// Money uses NULL or -1 for "none"; real handles are positive.
-pub(crate) fn id(v: &Value) -> Option<i32> {
-    v.as_i32().filter(|&x| x > 0)
-}
-
-pub(crate) fn text(v: &Value) -> String {
-    v.as_str().map(|s| s.trim().to_string()).unwrap_or_default()
-}
-
-pub(crate) fn money(v: &Value) -> Amount {
-    Amount(v.as_money().unwrap_or(0))
-}
-
-pub(crate) fn int(v: &Value, default: i32) -> i32 {
-    v.as_i32().unwrap_or(default)
-}
+use crate::money::LoadError;
+use crate::money::rows::{date, id, int, money, read_table as rows, text};
 
 /// `szId` looks like `"0        6389"`: a one-character kind prefix, then the
 /// right-aligned check number.
@@ -48,21 +21,8 @@ pub(crate) fn check_number(raw: &str) -> String {
     }
 }
 
-fn rows(db: &Database, name: &str) -> Result<Vec<Row>, LoadError> {
-    if !db.has_table(name) {
-        return Ok(Vec::new());
-    }
-    Ok(db.table(name)?.rows(db)?)
-}
-
-pub(crate) fn load(db: &Database) -> Result<Book, LoadError> {
-    for t in ["ACCT", "TRN", "CAT", "PAY"] {
-        if !db.has_table(t) {
-            return Err(LoadError::MissingTable(t));
-        }
-    }
-    let mut book = Book::default();
-
+/// File info (`DHD`) and currencies (`CRNC`).
+pub(crate) fn load_file_info(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     if let Some(r) = rows(db, "DHD")?.first() {
         book.info = FileInfo {
             default_currency: id(r.get("hcrncDef")),
@@ -84,38 +44,20 @@ pub(crate) fn load(db: &Database) -> Result<Book, LoadError> {
             })
         })
         .collect();
+    Ok(())
+}
 
-    book.accounts = rows(db, "ACCT")?
-        .iter()
-        .filter_map(|r| {
-            let limit = money(r.get("amtLimit"));
-            Some(Account {
-                id: id(r.get("hacct"))?,
-                name: text(r.get("szFull")),
-                kind: money::codes::account_kind::decode(int(r.get("at"), 0)),
-                opening_balance: money(r.get("amtOpen")),
-                opened: date(r.get("dtOpen")),
-                currency: id(r.get("hcrnc")),
-                closed: r.get("fClosed").as_bool(),
-                favorite: r.get("fFavorite").as_bool(),
-                related: id(r.get("hacctRel")),
-                credit_limit: (!limit.is_zero()).then_some(limit),
-                number: text(r.get("mNum")),
-                comment: text(r.get("mComment")),
-                flags: int(r.get("grfFlags"), 0) as u32,
-                loan: loan_terms(|c| r.get(c)),
-            })
-        })
-        .collect();
-
-    load_categories(db, &mut book)?;
-
+pub(crate) fn load_payees(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     book.payees = rows(db, "PAY")?
         .iter()
         .filter_map(|r| Some(Payee { id: id(r.get("hpay"))?, name: text(r.get("szFull")), hidden: r.get("fHidden").as_bool() }))
         .collect();
     book.payees.sort_by_key(|p| p.name.to_lowercase());
+    Ok(())
+}
 
+/// Securities (`SEC`), their prices (`SP`) and exchange rates (`CRNC_EXCHG`).
+pub(crate) fn load_securities(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     book.securities = rows(db, "SEC")?
         .iter()
         .filter_map(|r| Some(Security { id: id(r.get("hsec"))?, name: text(r.get("szFull")), symbol: text(r.get("szSymbol")) }))
@@ -144,14 +86,10 @@ pub(crate) fn load(db: &Database) -> Result<Book, LoadError> {
             *e = (d, rate);
         }
     }
-
-    load_transactions(db, &mut book)?;
-    load_budgets(db, &mut book)?;
-    book.reindex();
-    Ok(book)
+    Ok(())
 }
 
-fn load_categories(db: &Database, book: &mut Book) -> Result<(), LoadError> {
+pub(crate) fn load_categories(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     struct Raw {
         id: i32,
         name: String,
@@ -199,7 +137,7 @@ fn load_categories(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     Ok(())
 }
 
-fn load_transactions(db: &Database, book: &mut Book) -> Result<(), LoadError> {
+pub(crate) fn load_transactions(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     let known_accounts: std::collections::HashSet<i32> = book.accounts.iter().map(|a| a.id).collect();
 
     // Split structure: parent -> [(order, child)].
@@ -369,7 +307,7 @@ fn link_transfers(posted: &mut [Transaction], pairs: &[Row]) {
     }
 }
 
-fn load_budgets(db: &Database, book: &mut Book) -> Result<(), LoadError> {
+pub(crate) fn load_budgets(db: &Database, book: &mut Book) -> Result<(), LoadError> {
     let mut items: HashMap<i32, Vec<BudgetItem>> = HashMap::new();
     for r in rows(db, "BGT_ITM")? {
         let Some(b) = id(r.get("hbgt")) else { continue };
@@ -408,32 +346,6 @@ fn load_budgets(db: &Database, book: &mut Book) -> Result<(), LoadError> {
         })
         .collect();
     Ok(())
-}
-
-/// Loan terms of an `ACCT` row (`frq` and `iPmtMax` set by the loan wizard).
-pub(crate) fn loan_terms<'a>(get: impl Fn(&str) -> &'a Value) -> Option<loan::LoanTerms> {
-    let frq = get("frq").as_i32()?;
-    let payments = get("iPmtMax").as_i32()?;
-    if frq < 0 || payments <= 0 {
-        return None;
-    }
-    let count = |col: &str| get(col).as_f64().filter(|c| *c > 0.0).unwrap_or(1.0);
-    let frequency = Frequency { code: frq, count: count("cFrqInst") };
-    let compounding = match get("frqCpd").as_i32() {
-        Some(c) if c >= 0 => Frequency { code: c, count: count("cFrqInstCpd") },
-        _ => frequency,
-    };
-    Some(loan::LoanTerms {
-        rate: get("rateUser").as_f64().unwrap_or(0.0),
-        frequency,
-        compounding,
-        payments,
-        payment: money(get("amtPI")).abs(),
-        total_payment: money(get("amtPayment")).abs(),
-        balloon: money(get("amtBalloon")).abs(),
-        interest_category: id(get("hcatInterest")),
-        lent: get("fLent").as_bool(),
-    })
 }
 
 #[cfg(test)]
