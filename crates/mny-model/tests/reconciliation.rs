@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{d, eur};
+use common::{d, eur, reconcile};
 use mny_model::reconcile::Reconciliation;
 use mny_model::{AccountInput, AccountKind, Book, Status, TxnInput};
 
@@ -26,10 +26,11 @@ fn setup() -> (Book, i32, [i32; 3], i32) {
         t.status = status;
         b.add_transaction(&t).unwrap()
     };
-    let rent = add(chk, 2, -100, "Loyer", Status::Reconciled);
+    let rent = add(chk, 2, -100, "Loyer", Status::Cleared);
     let food = add(chk, 5, -42, "Carrefour", Status::Cleared);
     let power = add(chk, 9, -80, "EDF", Status::Uncleared);
     let fee = add(sav, 6, -7, "Banque", Status::Cleared);
+    reconcile(&mut b, &[rent]);
     (b, chk, [rent, food, power], fee)
 }
 

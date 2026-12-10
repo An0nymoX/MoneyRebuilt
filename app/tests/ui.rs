@@ -10,6 +10,7 @@ use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use mny_model::performance::open_positions;
+use mny_model::reconcile::Reconciliation;
 use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, NaiveDate, Target, TxnInput};
 use moneyrebuilt::app::MoneyApp;
 
@@ -648,9 +649,61 @@ fn reconciled_bill() -> Book {
     let mut b = two_accounts();
     let mut t = TxnInput::new(b.accounts()[0].id, chrono::Local::now().date_naive() - chrono::Duration::days(3), Amount::from_units(-80));
     t.payee = "EDF".into();
-    t.status = mny_model::Status::Reconciled;
-    b.add_transaction(&t).unwrap();
+    let id = b.add_transaction(&t).unwrap();
+    reconcile(&mut b, id);
     b
+}
+
+/// Reconciles one transaction the only way there is: a Reconciliation with
+/// just it ticked, against a statement that matches, finished.
+fn reconcile(b: &mut Book, id: i32) {
+    let account = b.txn(id).unwrap().account;
+    let mut r = Reconciliation::start(b, account, chrono::Local::now().date_naive(), Amount::ZERO);
+    let open: Vec<i32> = r.open_items(b).map(|t| t.id).collect();
+    for t in open {
+        r.untick(t);
+    }
+    r.tick(b, id).unwrap();
+    r.ending = r.cleared_total(b);
+    r.finish(b).unwrap();
+}
+
+/// Whether a choice named `label` (not a caption) is on screen.
+fn offered(h: &Harness<'_, MoneyApp>, label: &str) -> bool {
+    h.query_all_by_label(label).any(|n| !matches!(n.accesskit_node().role(), Role::Label | Role::TextRun))
+}
+
+#[test]
+fn only_finishing_a_reconciliation_marks_reconciled() {
+    let dir = temp_dir("no_reconciled_choice");
+    let mut b = reconciled_bill();
+    let mut t = TxnInput::new(b.accounts()[0].id, chrono::Local::now().date_naive(), Amount::from_units(-20));
+    t.payee = "Orange".into();
+    b.add_transaction(&t).unwrap();
+    let path = save(&b, &dir);
+    let mut h = harness(&path);
+    click(&mut h, "Compte courant");
+    // A new transaction: Not cleared or Cleared only.
+    click(&mut h, "Status");
+    assert!(offered(&h, "Cleared"));
+    assert!(!offered(&h, "Reconciled"), "the form doesn't offer Reconciled");
+    h.key_press(Key::Escape);
+    h.run();
+    // A Reconciled one still shows its status.
+    h.get_all_by_label("EDF").next().unwrap().click();
+    h.run();
+    click(&mut h, "Status");
+    assert!(offered(&h, "Reconciled"));
+    h.key_press(Key::Escape);
+    h.run();
+    // Find & replace doesn't offer it as a bulk status either.
+    click(&mut h, "Find & replace");
+    click(&mut h, "Select all");
+    click(&mut h, "Bulk change");
+    click(&mut h, "Mark as");
+    click(&mut h, "New status");
+    assert!(offered(&h, "Cleared"));
+    assert!(!offered(&h, "Reconciled"), "bulk change doesn't offer Reconciled");
 }
 
 #[test]

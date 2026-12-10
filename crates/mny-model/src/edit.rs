@@ -37,6 +37,10 @@ pub enum EditError {
     /// not deleted, until it is Unreconciled.
     #[error("this transaction is reconciled: unreconcile it first")]
     Reconciled,
+    /// Only finishing a Reconciliation marks a transaction Reconciled, so
+    /// the reconciled balance always matches a statement.
+    #[error("only finishing a reconciliation marks a transaction reconciled")]
+    NeedsReconciliation,
     #[error("{0}")]
     Invalid(String),
 }
@@ -310,6 +314,9 @@ impl Book {
 
     /// Adds a transaction (and the other legs of its transfers).
     pub fn add_transaction(&mut self, input: &TxnInput) -> EditResult<TxnId> {
+        if input.status == Status::Reconciled {
+            return Err(EditError::NeedsReconciliation);
+        }
         let id = self.new_txn_id();
         let group = self.build_group(id, input, &mut Vec::new(), false)?;
         self.transactions.extend(group);
@@ -358,6 +365,9 @@ impl Book {
         }
         // Editing from the other leg of a plain transfer: that leg becomes the root.
         let edited = if members.contains(&id) && id != root && input.account == self.txn(id).map_or(0, |t| t.account) { id } else { root };
+        if input.status == Status::Reconciled && self.txn(edited).is_some_and(|t| t.status != Status::Reconciled) {
+            return Err(EditError::NeedsReconciliation);
+        }
         let removed = self.remove_ids(&members);
         let mut reuse: Vec<(AccountId, TxnId, Status)> = removed.iter().filter(|t| t.id != edited).map(|t| (t.account, t.id, t.status)).collect();
         match self.build_group(edited, input, &mut reuse, false).and_then(|g| keeps_reconciled(&removed, &g).map(|_| g)) {
@@ -386,13 +396,24 @@ impl Book {
     }
 
     /// Changes a transaction's status. A Reconciled one keeps it: only
-    /// [`Book::unreconcile`] takes it back.
+    /// [`Book::unreconcile`] takes it back. None becomes Reconciled here:
+    /// only finishing a [`crate::reconcile::Reconciliation`] does that.
     pub fn set_status(&mut self, id: TxnId, status: Status) -> EditResult<()> {
         let t = self.txn_mut(id).ok_or(EditError::UnknownTransaction)?;
-        if t.status == Status::Reconciled && status != Status::Reconciled {
-            return Err(EditError::Reconciled);
+        match (t.status, status) {
+            (Status::Reconciled, Status::Reconciled) => Ok(()),
+            (Status::Reconciled, _) => Err(EditError::Reconciled),
+            (_, Status::Reconciled) => Err(EditError::NeedsReconciliation),
+            (_, status) => {
+                t.status = status;
+                Ok(())
+            }
         }
-        t.status = status;
+    }
+
+    /// Marks a transaction Reconciled: for finishing a Reconciliation only.
+    pub(crate) fn mark_reconciled(&mut self, id: TxnId) -> EditResult<()> {
+        self.txn_mut(id).ok_or(EditError::UnknownTransaction)?.status = Status::Reconciled;
         Ok(())
     }
 
