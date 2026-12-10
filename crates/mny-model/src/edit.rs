@@ -222,7 +222,6 @@ impl Book {
             return invalid("use a buy/sell/dividend entry in an investment account");
         }
         let payee = self.payee_by_name(&input.payee);
-        let sched = if template { grftt::SCHEDULED } else { 0 };
         let mut take_leg = |book: &mut Book, other: AccountId| -> (TxnId, Status) {
             match reuse.iter().position(|(a, _, _)| *a == other) {
                 Some(i) => {
@@ -247,7 +246,7 @@ impl Book {
             status: input.status,
             splits: Vec::new(),
             security: None,
-            flags: sched,
+            mirror: false,
         };
         let mut legs = Vec::new();
         let leg = |id: TxnId, account: AccountId, amount: Amount, from: AccountId, peer: TxnId, status: Status| Transaction {
@@ -265,7 +264,7 @@ impl Book {
             status,
             splits: Vec::new(),
             security: None,
-            flags: grftt::TRANSFER | grftt::TRANSFER_TO | sched,
+            mirror: true,
         };
 
         if input.lines.is_empty() {
@@ -276,7 +275,6 @@ impl Book {
                 Target::Transfer(other) => {
                     let amt = self.mirrored(input.account, other, input.amount, input.transfer_amount)?;
                     main.transfer = Some(other);
-                    main.flags |= grftt::TRANSFER;
                     if !template {
                         let (lid, st) = take_leg(self, other);
                         main.peer = Some(lid);
@@ -285,7 +283,6 @@ impl Book {
                 }
             }
         } else {
-            main.flags |= grftt::SPLIT_PARENT;
             main.amount = input.lines.iter().map(|l| l.amount).sum();
             for l in &input.lines {
                 self.check_target(input.account, &l.target)?;
@@ -555,7 +552,7 @@ impl Book {
         let i = self.acct_idx[&id];
         let mut a = input.to_account(id);
         a.closed = old.closed;
-        a.flags = old.flags;
+        a.watch_list = old.watch_list;
         a.loan = old.loan.clone();
         if old.kind == AccountKind::Investment {
             a.related = old.related;
@@ -766,7 +763,6 @@ impl Book {
             next_date: None,
             end_date: None,
             max_count: None,
-            status: 3,
             finished: false,
             auto_enter: input.auto_enter,
         };
@@ -1094,7 +1090,7 @@ impl Book {
             status: Status::Uncleared,
             splits: Vec::new(),
             security: Some(input.security),
-            flags: grftt::INVESTMENT | if cash.is_some() { grftt::TRANSFER } else { 0 },
+            mirror: false,
         };
         let mut out = Vec::new();
         if let Some(cash) = cash {
@@ -1121,7 +1117,7 @@ impl Book {
                 status: st,
                 splits: Vec::new(),
                 security: None,
-                flags: grftt::TRANSFER | grftt::TRANSFER_TO,
+                mirror: true,
             });
         }
         out.insert(0, main);
@@ -1190,7 +1186,7 @@ impl AccountInput {
             credit_limit: self.credit_limit,
             number: self.number.trim().to_string(),
             comment: self.comment.trim().to_string(),
-            flags: 0,
+            watch_list: false,
             loan: None,
         }
     }

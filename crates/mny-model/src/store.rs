@@ -46,7 +46,46 @@ struct FileOut<'a> {
 struct FileIn {
     format: String,
     version: u32,
-    book: Book,
+    book: serde_json::Value,
+}
+
+/// Files written before ADR-0001 carry Money's raw bits: `flags` on accounts
+/// and transactions, and `status` on Scheduled transactions. The facts the
+/// model keeps are derived from them once, here, and the bits are dropped.
+fn upgrade_old_shape(book: &mut serde_json::Value) {
+    use serde_json::Value;
+    /// `ACCT.grfFlags`: Money's watch list.
+    const WATCH_LIST: u64 = 0x200;
+    /// `TRN.grftt`: the Mirror leg of a Transfer.
+    const TRANSFER_TO: u64 = 0x04;
+    fn take_flags(o: &mut serde_json::Map<String, Value>) -> Option<u64> {
+        o.remove("flags").and_then(|f| f.as_u64())
+    }
+    let mut upgrade_txn = |t: &mut Value| {
+        if let Some(o) = t.as_object_mut()
+            && let Some(f) = take_flags(o)
+        {
+            o.entry("mirror").or_insert(Value::Bool(f & TRANSFER_TO != 0));
+        }
+    };
+    if let Some(list) = book.get_mut("transactions").and_then(Value::as_array_mut) {
+        list.iter_mut().for_each(&mut upgrade_txn);
+    }
+    if let Some(list) = book.get_mut("scheduled").and_then(Value::as_array_mut) {
+        for s in list.iter_mut().filter_map(Value::as_object_mut) {
+            s.remove("status");
+            if let Some(t) = s.get_mut("template") {
+                upgrade_txn(t);
+            }
+        }
+    }
+    if let Some(list) = book.get_mut("accounts").and_then(Value::as_array_mut) {
+        for o in list.iter_mut().filter_map(Value::as_object_mut) {
+            if let Some(f) = take_flags(o) {
+                o.entry("watch_list").or_insert(Value::Bool(f & WATCH_LIST != 0));
+            }
+        }
+    }
 }
 
 fn derive_key(password: &str, salt: &[u8]) -> Result<[u8; 32], StoreError> {
@@ -164,7 +203,9 @@ pub fn open_bytes(data: &[u8], password: Option<&str>) -> Result<(Book, Option<S
     if file.version > VERSION {
         return Err(StoreError::TooNew(file.version));
     }
-    let mut book = file.book;
+    let mut raw = file.book;
+    upgrade_old_shape(&mut raw);
+    let mut book: Book = serde_json::from_value(raw).map_err(|e| StoreError::Format(e.to_string()))?;
     crate::category_tree::repair(&mut book.categories);
     book.reindex();
     Ok((book, sealer))

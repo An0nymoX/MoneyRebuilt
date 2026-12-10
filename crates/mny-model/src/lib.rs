@@ -3,9 +3,9 @@
 //! Table/field semantics were recovered by reverse engineering Money 2005
 //! files (see `docs/FORMAT.md`). Key rules:
 //!
-//! * `TRN` holds every transaction line. `grftt` is a bit set:
-//!   `0x02/0x04` transfer, `0x10` investment, `0x20` split parent (holds the
-//!   total), `0x40` split child, `0x200000` scheduled-bill template.
+//! * `TRN` holds every transaction line. Its `grftt` bits (transfer, investment,
+//!   split parent and child, scheduled template) stay in the Money file
+//!   module: the model keeps only the facts it uses (see ADR-0001).
 //! * Split children are attached to their parent through `TRN_SPLIT`, and are
 //!   not counted again in balances.
 //! * Templates (`frq != -1`) and lines without an account are not posted.
@@ -32,6 +32,7 @@ pub use category_tree::{Rollup, category_lines};
 pub use chrono::NaiveDate;
 pub use edit::{AccountInput, EditError, LineInput, ScheduleEnd, ScheduleInput, Target, TradeInput, TxnInput};
 pub use money::LoadError;
+
 pub use net_worth::NetWorth;
 
 use std::collections::HashMap;
@@ -98,17 +99,19 @@ pub struct Account {
     pub credit_limit: Option<Amount>,
     pub number: String,
     pub comment: String,
-    /// Raw `ACCT.grfFlags`.
-    pub flags: u32,
+    /// Money's "securities to watch" list: an investment account that holds
+    /// no money.
+    #[serde(default)]
+    pub watch_list: bool,
     /// Terms of a loan (Money's loan wizard).
     #[serde(default)]
     pub loan: Option<loan::LoanTerms>,
 }
 
 impl Account {
-    /// Money's "securities to watch" list (`grfFlags & 0x200`): holds no money.
+    /// Money's "securities to watch" list: holds no money.
     pub fn is_watch_list(&self) -> bool {
-        self.kind == AccountKind::Investment && self.flags & 0x200 != 0
+        self.kind == AccountKind::Investment && self.watch_list
     }
 }
 
@@ -200,18 +203,12 @@ pub struct Split {
     pub memo: String,
 }
 
-pub mod grftt {
-    pub const TRANSFER: u32 = 0x02;
-    pub const TRANSFER_TO: u32 = 0x04;
-    pub const INVESTMENT: u32 = 0x10;
-    pub const SPLIT_PARENT: u32 = 0x20;
-    pub const SPLIT_CHILD: u32 = 0x40;
-    /// Loan payment (principal/interest structure).
-    pub const LOAN_PAYMENT: u32 = 0x80;
-    /// Loan-payment *pattern* created by the loan wizard: its parent has no
-    /// account, it mirrors the scheduled payment, and it is never posted.
-    pub const LOAN_PATTERN: u32 = 0x4000;
-    pub const SCHEDULED: u32 = 0x20_0000;
+impl Split {
+    /// A split line with a `transfer` is always the Entered leg: the Mirror
+    /// leg is a transaction of its own in the other account.
+    pub fn leg(&self) -> Option<Leg> {
+        self.transfer.map(|_| Leg::Entered)
+    }
 }
 
 /// Investment action. Its Money codes are in [`money::codes::invest_action`].
@@ -269,8 +266,20 @@ pub struct Transaction {
     pub status: Status,
     pub splits: Vec<Split>,
     pub security: Option<SecurityId>,
-    /// Raw `grftt` flags, kept for features not modelled yet.
-    pub flags: u32,
+    /// This is the **Mirror leg** of its Transfer (created in the other
+    /// account); a transaction with a `transfer` that is not is the
+    /// **Entered leg**.
+    #[serde(default)]
+    pub mirror: bool,
+}
+
+/// The side of a **Transfer** a transaction or split line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leg {
+    /// The Leg the user typed.
+    Entered,
+    /// The Leg created in the other account to match the Entered leg.
+    Mirror,
 }
 
 impl Transaction {
@@ -280,8 +289,13 @@ impl Transaction {
     pub fn is_transfer(&self) -> bool {
         self.transfer.is_some()
     }
+    /// An investment transaction: one that carries a trade.
     pub fn is_investment(&self) -> bool {
-        self.flags & grftt::INVESTMENT != 0
+        self.trade.is_some()
+    }
+    /// Which Leg of a Transfer this is; `None` when it is not one.
+    pub fn leg(&self) -> Option<Leg> {
+        self.transfer.map(|_| if self.mirror { Leg::Mirror } else { Leg::Entered })
     }
 }
 
@@ -304,8 +318,6 @@ pub struct Scheduled {
     pub end_date: Option<NaiveDate>,
     /// Total number of occurrences (`cInstMax`), if limited.
     pub max_count: Option<i32>,
-    /// Raw `BILL.st`.
-    pub status: i32,
     pub finished: bool,
     /// Recorded automatically this many days before each due date
     /// (`BILL.cDaysAutoEnter`; -1 there when recorded by hand).

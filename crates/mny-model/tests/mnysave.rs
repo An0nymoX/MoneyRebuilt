@@ -181,7 +181,7 @@ fn every_edited_field_is_saved_and_read_back() {
     let principal = -book.account(car).unwrap().opening_balance;
     book.update_loan(car, principal, start, &terms).unwrap();
 
-    // Auto-enter days and the status of a scheduled transaction.
+    // Auto-enter days of a scheduled transaction.
     let mut rent = TxnInput::new(chk, d(2004, 10, 1), eur(-500));
     rent.payee = "Agence".into();
     let series = book
@@ -193,8 +193,6 @@ fn every_edited_field_is_saved_and_read_back() {
             auto_enter: Some(4),
         })
         .unwrap();
-    let other_status = 1; // every series in the sample, and every new one, is 3
-    book.scheduled.iter_mut().find(|s| s.id == series).unwrap().status = other_status;
 
     // Tax-related (no edit for it yet).
     let food = cat(&book, "Alimentation");
@@ -219,7 +217,7 @@ fn every_edited_field_is_saved_and_read_back() {
     assert_eq!(reread.txn(numbered).unwrap().number, "6401");
     let saved = |b: &Book| b.scheduled().iter().find(|s| s.id == series).cloned().unwrap();
     assert_eq!(saved(&reread), saved(&book));
-    assert_eq!((saved(&reread).auto_enter, saved(&reread).status), (Some(4), other_status));
+    assert_eq!(saved(&reread).auto_enter, Some(4));
     assert!(reread.categories().iter().find(|c| c.id == food).unwrap().tax_related);
     let budget_of = |b: &Book| b.budgets().iter().find(|x| x.id == budget).cloned().unwrap();
     assert_eq!(budget_of(&reread).start, Some(d(2004, 1, 1)));

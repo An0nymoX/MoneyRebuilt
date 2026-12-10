@@ -34,7 +34,6 @@ pub(super) fn read(db: &Database, templates: &HashMap<i32, Transaction>) -> Resu
                 // 2200-12-31 (or later) is Money's "no end date".
                 end_date: date(r.get("dtMax")).filter(|d| d.year_ce().1 < 2200),
                 max_count: r.get("cInstMax").as_i32().filter(|&n| n > 0),
-                status: int(r.get("st"), 0),
                 finished: false,
                 // -1 (or anything negative): recorded by hand.
                 auto_enter: r.get("cDaysAutoEnter").as_i32().and_then(|n| u32::try_from(n).ok()),
@@ -72,7 +71,6 @@ pub(super) fn write(tb: &mut Option<Rows>, book: &Book) {
         if s.end_date.is_some() || !no_end_already {
             put_date(tb, &mut row, "dtMax", Some(s.end_date.unwrap_or_else(never)));
         }
-        put_int(tb, &mut row, "st", s.status);
         if tb.get(&row, "cDaysAutoEnter").as_i32().and_then(|n| u32::try_from(n).ok()) != s.auto_enter {
             put_int(tb, &mut row, "cDaysAutoEnter", s.auto_enter.map_or(-1, |n| n as i32));
         }
