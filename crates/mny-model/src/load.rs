@@ -21,7 +21,9 @@ pub(crate) fn check_number(raw: &str) -> String {
     }
 }
 
-pub(crate) fn load_transactions(db: &Database, book: &mut Book) -> Result<(), LoadError> {
+/// Decodes the posted transactions into `book` and returns the templates of
+/// scheduled transactions, by id.
+pub(crate) fn load_transactions(db: &Database, book: &mut Book) -> Result<HashMap<i32, Transaction>, LoadError> {
     let known_accounts: std::collections::HashSet<i32> = book.accounts.iter().map(|a| a.id).collect();
 
     // Split structure: parent -> [(order, child)].
@@ -124,42 +126,8 @@ pub(crate) fn load_transactions(db: &Database, book: &mut Book) -> Result<(), Lo
     book.transactions = posted;
     book.skipped = skipped;
 
-    book.scheduled = rows(db, "BILL")?
-        .iter()
-        .filter_map(|r| {
-            let template = templates.get(&id(r.get("lHtrn"))?)?.clone();
-            let frequency = Frequency { code: int(r.get("frq"), 3), count: r.get("cFrqInst").as_f64().unwrap_or(1.0) };
-            let start = date(r.get("dt"));
-            let next_index = int(r.get("iinstNextUnpaid"), 0).max(0);
-            // 2200-12-31 is Money's "no end date".
-            let end_date = date(r.get("dtMax")).filter(|d| d.year_ce().1 < 2200);
-            let max_count = r.get("cInstMax").as_i32().filter(|&n| n > 0);
-            let mut next_date = start.and_then(|s| frequency.occurrence(s, next_index));
-            let finished =
-                next_date.is_none() || max_count.is_some_and(|m| next_index >= m) || matches!((next_date, end_date), (Some(n), Some(e)) if n > e);
-            if finished {
-                next_date = None;
-            }
-            Some(Scheduled {
-                id: id(r.get("hbill"))?,
-                template,
-                frequency,
-                start,
-                next_index,
-                next_date,
-                end_date,
-                max_count,
-                status: int(r.get("st"), 0),
-                finished,
-                auto_enter: r.get("cDaysAutoEnter").as_i32().and_then(|n| u32::try_from(n).ok()),
-            })
-        })
-        .collect();
-    book.scheduled.sort_by_key(|s| (s.finished, s.next_date));
-    Ok(())
+    Ok(templates)
 }
-
-use chrono::Datelike;
 
 /// Links the two legs of each transfer (`TRN_XFER`). When one leg is a split
 /// line (loan payments), the line points at the other leg and that leg

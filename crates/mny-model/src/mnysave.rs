@@ -3,13 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::NaiveDate;
 use mny_jet::{Database, Value};
 
 use crate::load::check_number;
 use crate::money::Tables;
 use crate::money::codes;
-use crate::money::rows::{date, id, int, keep_order, money, put, put_date, put_f64, put_id, put_int, put_money, put_text, stamp_new, touch};
+use crate::money::rows::{id, int, keep_order, money, put, put_date, put_f64, put_id, put_int, put_money, put_text, stamp_new, touch};
 use crate::*;
 
 pub use crate::money::MnySaveError;
@@ -18,11 +17,6 @@ pub use crate::money::accounts::balance_cache_mismatches;
 /// Writes `book` into a copy of `db`: see [`crate::money::save`].
 pub fn save_to_money(db: &Database, book: &Book) -> Result<Database, MnySaveError> {
     crate::money::save(db, book)
-}
-
-/// Money's "no end" date.
-fn never() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2200, 12, 31).expect("date")
 }
 
 /// `szId`: a kind character and the number right-aligned on 12 characters.
@@ -250,42 +244,4 @@ pub(crate) fn write_transactions(t: &mut Tables, base: &Book, book: &Book) -> Re
         ti.rows = rows;
     }
     Ok(())
-}
-
-pub(crate) fn write_bills(t: &mut Tables, book: &Book) {
-    let Some(tb) = &mut t.bill else { return };
-    let by_id: HashMap<i32, Vec<Value>> = tb.original.iter().filter_map(|r| Some((id(tb.get(r, "hbill"))?, r.clone()))).collect();
-    let mut rows = Vec::new();
-    for s in &book.scheduled {
-        let original = by_id.get(&s.id).cloned();
-        let mut row = original.clone().unwrap_or_else(|| tb.template(|_| true));
-        if original.is_none() {
-            put(tb, &mut row, "hbill", Value::Long(s.id));
-            put(tb, &mut row, "hbillHead", Value::Long(s.id));
-            put(tb, &mut row, "iinst", Value::Long(0));
-            stamp_new(tb, &mut row);
-        }
-        put_id(tb, &mut row, "lHtrn", Some(s.template.id));
-        put_int(tb, &mut row, "frq", s.frequency.code);
-        put_f64(tb, &mut row, "cFrqInst", s.frequency.count);
-        put_date(tb, &mut row, "dt", s.start);
-        put_int(tb, &mut row, "iinstNextUnpaid", s.next_index);
-        put_int(tb, &mut row, "cInstMax", s.max_count.unwrap_or(-1));
-        // Money writes 2200-12-31 or 9999-12-31 for "no end": keep the row's marker.
-        let no_end_already = date(tb.get(&row, "dtMax")).is_none_or(|d| d >= never());
-        if s.end_date.is_some() || !no_end_already {
-            put_date(tb, &mut row, "dtMax", Some(s.end_date.unwrap_or_else(never)));
-        }
-        put_int(tb, &mut row, "st", s.status);
-        // -1 (or anything negative): recorded by hand.
-        if tb.get(&row, "cDaysAutoEnter").as_i32().and_then(|n| u32::try_from(n).ok()) != s.auto_enter {
-            put_int(tb, &mut row, "cDaysAutoEnter", s.auto_enter.map_or(-1, |n| n as i32));
-        }
-        if let Some(o) = &original {
-            touch(tb, o, &mut row);
-        }
-        rows.push(row);
-    }
-    keep_order(tb, &mut rows, "hbill");
-    tb.rows = rows;
 }

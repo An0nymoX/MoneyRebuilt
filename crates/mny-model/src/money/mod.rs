@@ -84,7 +84,9 @@ pub fn open(db: &Database) -> Result<Book, LoadError> {
 
     securities::read(db, &mut book)?;
 
-    load::load_transactions(db, &mut book)?;
+    let templates = load::load_transactions(db, &mut book)?;
+
+    book.scheduled = scheduled::read(db, &templates)?;
 
     book.budgets = budgets::read(db)?;
 
@@ -158,7 +160,7 @@ pub fn save(db: &Database, book: &Book) -> Result<Database, MnySaveError> {
 
     mnysave::write_transactions(&mut t, &base, &book)?;
 
-    mnysave::write_bills(&mut t, &book);
+    scheduled::write(&mut t.bill, &book);
 
     budgets::write(&mut t.bgt, &mut t.bgt_itm, &book);
 

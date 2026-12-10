@@ -3,10 +3,10 @@
 
 mod common;
 
-use common::sample_db;
+use common::{d, eur, sample_db};
 use mny_jet::{Database, Value};
 use mny_model::money;
-use mny_model::{AccountInput, AccountKind, Amount};
+use mny_model::{AccountInput, AccountKind, Amount, Frequency, ScheduleEnd, ScheduleInput, TxnInput};
 
 /// The `ACCT` row of an account, column name -> value.
 fn acct_row(db: &Database, hacct: i32) -> Vec<(String, Value)> {
@@ -60,4 +60,35 @@ fn securities_prices_and_file_info_are_saved_and_open_again() {
     assert_eq!(reread.prices.get(&new), Some(&vec![(day, 42.5)]));
     assert_eq!(reread.info, book.info);
     assert_eq!(reread.rates, book.rates);
+}
+
+#[test]
+#[ignore = "needs Money 2005 sample.mny"]
+fn a_scheduled_series_that_has_run_its_course_opens_again_finished() {
+    let db = sample_db();
+    let mut book = money::open(&db).unwrap();
+    let chk = 2; // Compte courant
+    let mut gym = TxnInput::new(chk, d(2004, 10, 1), eur(-30));
+    gym.payee = "Salle de sport".into();
+    let input = |end| ScheduleInput { txn: gym.clone(), frequency: Frequency::MONTHLY, start: d(2004, 10, 1), end, auto_enter: None };
+    let done = book.add_scheduled(&input(ScheduleEnd::AfterCount(2))).unwrap();
+    book.skip_occurrence(done).unwrap();
+    book.skip_occurrence(done).unwrap();
+    let running = book.add_scheduled(&ScheduleInput { auto_enter: Some(3), ..input(ScheduleEnd::OnDate(d(2005, 3, 1))) }).unwrap();
+    book.skip_occurrence(running).unwrap();
+    // A status MoneyRebuilt does not know.
+    let unknown_status = 7;
+    book.scheduled.iter_mut().find(|s| s.id == running).unwrap().status = unknown_status;
+
+    let back = money::save(&db, &book).unwrap();
+    let reread = money::open(&back).unwrap();
+    let series = |b: &mny_model::Book, id| b.scheduled().iter().find(|s| s.id == id).cloned().unwrap();
+    let finished = series(&reread, done);
+    assert!(finished.finished);
+    assert_eq!(finished.next_date, None);
+    assert_eq!(finished.auto_enter, None);
+    let next = series(&reread, running);
+    assert!(!next.finished);
+    assert_eq!(next.next_date, Some(d(2004, 11, 1)));
+    assert_eq!((next.auto_enter, next.status), (Some(3), unknown_status));
 }
