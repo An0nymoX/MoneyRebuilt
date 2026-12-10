@@ -5,7 +5,7 @@ mod common;
 
 use common::{cents, d, sample_db};
 use mny_model::loan::{LoanInput, LoanTerms, amortize, payment_for};
-use mny_model::mnysave::save_to_money;
+use mny_model::money;
 use mny_model::{AccountInput, AccountKind, Amount, Book, CategoryKind, Frequency, Target};
 
 fn terms(rate: f64, payments: i32, payment: Amount, interest: Option<i32>) -> LoanTerms {
@@ -115,7 +115,7 @@ fn a_new_loan_splits_each_payment() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn money_loans_are_read_split_and_written() {
     let db = sample_db();
-    let mut book = Book::from_database(&db).unwrap();
+    let mut book = money::open(&db).unwrap();
     let car = book.accounts().iter().find(|a| a.name == "Crédit Auto").unwrap().id;
     let t = book.account(car).unwrap().loan.clone().unwrap();
     assert_eq!((t.rate, t.payments, t.payment, t.frequency), (4.95, 36, cents(35938), Frequency::MONTHLY));
@@ -150,9 +150,9 @@ fn money_loans_are_read_split_and_written() {
         pay_from: Some(2),
     };
     book.add_loan(&input).unwrap();
-    let back = save_to_money(&db, &book).unwrap();
+    let back = money::save(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
-    let reread = Book::from_database(&back).unwrap();
+    let reread = money::open(&back).unwrap();
     let h = reread.accounts().iter().find(|a| a.name == "Prêt immobilier").unwrap();
     assert_eq!(h.loan.as_ref(), Some(&nt));
     assert_eq!(h.opening_balance, Amount::from_units(-150_000));

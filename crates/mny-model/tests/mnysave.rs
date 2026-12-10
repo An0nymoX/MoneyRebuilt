@@ -4,7 +4,7 @@
 mod common;
 
 use common::{cat, d, eur, sample_db};
-use mny_model::mnysave::{MnySaveError, save_to_money};
+use mny_model::money::{self, MnySaveError};
 use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, LineInput, ScheduleEnd, ScheduleInput, Target, TxnInput};
 
 /// Money's handle counters, as (object type, next id).
@@ -20,8 +20,8 @@ fn counters(db: &mny_jet::Database) -> Vec<(i32, i32)> {
 #[ignore = "needs Money 2005 sample.mny"]
 fn saving_without_changes_keeps_every_table() {
     let db = sample_db();
-    let book = Book::from_database(&db).unwrap();
-    let back = save_to_money(&db, &book).unwrap();
+    let book = money::open(&db).unwrap();
+    let back = money::save(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
     let (c0, c1) = (counters(&db), counters(&back));
     for (a, b) in c0.iter().zip(&c1) {
@@ -40,7 +40,7 @@ fn saving_without_changes_keeps_every_table() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn edits_are_written_and_read_back() {
     let db = sample_db();
-    let mut book = Book::from_database(&db).unwrap();
+    let mut book = money::open(&db).unwrap();
     let before = counters(&db);
     let chk = 2; // Compte courant
     let livret = 3;
@@ -107,10 +107,10 @@ fn edits_are_written_and_read_back() {
     book.rename_payee(payee, "Payee renommé").unwrap();
 
     // Save: the module reads its result back and compares it with the book.
-    let back = save_to_money(&db, &book).unwrap();
+    let back = money::save(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
     assert!(back.verify().unwrap().is_empty());
-    let reread = Book::from_database(&back).unwrap();
+    let reread = money::open(&back).unwrap();
     assert_eq!(reread.transactions().len(), book.transactions().len());
     assert!(reread.accounts().iter().any(|a| a.name == "Livret Jeune" && a.opening_balance == Amount::from_units(150)));
     assert!(reread.payees().iter().any(|p| p.name == "Boulangerie du Coin"));
@@ -129,8 +129,8 @@ fn edits_are_written_and_read_back() {
     let _ = (pay_id, new_acct);
 
     // Money's cached account balances (shown in its account list) follow the edits.
-    assert!(mny_model::mnysave::balance_cache_mismatches(&back, &reread).unwrap().is_empty());
-    assert!(mny_model::mnysave::balance_cache_mismatches(&back, &book).is_ok());
+    assert!(money::balance_cache_mismatches(&back, &reread).unwrap().is_empty());
+    assert!(money::balance_cache_mismatches(&back, &book).is_ok());
     // Independently: the sample's mask decodes every cache to the account's total.
     let x = back.table("XACCT").unwrap();
     let mut checked = 0;
@@ -147,17 +147,17 @@ fn edits_are_written_and_read_back() {
     let mut q = TxnInput::new(chk, d(2004, 9, 6), Amount::from_units(-3));
     q.payee = "Boulangerie du Coin".into();
     again.add_transaction(&q).unwrap();
-    let back2 = save_to_money(&back, &again).unwrap();
+    let back2 = money::save(&back, &again).unwrap();
     let back2 = mny_jet::Database::from_bytes(back2.bytes().to_vec(), None).unwrap();
     assert!(back2.verify().unwrap().is_empty());
-    assert_eq!(Book::from_database(&back2).unwrap().transactions().len(), again.transactions().len());
+    assert_eq!(money::open(&back2).unwrap().transactions().len(), again.transactions().len());
 }
 
 #[test]
 #[ignore = "needs Money 2005 sample.mny"]
 fn every_edited_field_is_saved_and_read_back() {
     let db = sample_db();
-    let mut book = Book::from_database(&db).unwrap();
+    let mut book = money::open(&db).unwrap();
     let chk = 2; // Compte courant
 
     // Account details.
@@ -210,9 +210,9 @@ fn every_edited_field_is_saved_and_read_back() {
     item.monthly[11] = Some(eur(-450));
 
     // The save checks the whole book; the reopened book has every edit.
-    let back = save_to_money(&db, &book).unwrap();
+    let back = money::save(&db, &book).unwrap();
     let back = mny_jet::Database::from_bytes(back.bytes().to_vec(), None).unwrap();
-    let reread = Book::from_database(&back).unwrap();
+    let reread = money::open(&back).unwrap();
     assert_eq!(reread.account(chk), book.account(chk));
     assert_eq!(reread.account(chk).unwrap().comment, "compte principal");
     assert_eq!(reread.account(car).unwrap().loan.as_ref().unwrap().rate, 3.25);
@@ -232,10 +232,10 @@ fn every_edited_field_is_saved_and_read_back() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn a_field_the_save_loses_is_refused_by_name() {
     let db = sample_db();
-    let mut book = Book::from_database(&db).unwrap();
+    let mut book = money::open(&db).unwrap();
     // The saver never writes currencies: a changed name cannot survive.
     book.currencies[0].name = "Monnaie inventée".into();
-    let Err(MnySaveError::Mismatch(msg)) = save_to_money(&db, &book) else { panic!("the save must be refused") };
+    let Err(MnySaveError::Mismatch(msg)) = money::save(&db, &book) else { panic!("the save must be refused") };
     assert!(msg.contains("currenc"), "names the entity: {msg}");
     assert!(msg.contains("name"), "names the field: {msg}");
     assert!(msg.contains("Monnaie inventée"), "shows the value: {msg}");

@@ -1,9 +1,21 @@
 //! The Money file: how the model is stored in a Money (`.mny`) file.
 //!
 //! Its only two ways in are [`open`] (a Book from a Money database) and
-//! [`save`] (a Book into one, returning the new database). Each Money table
-//! has one part, which decodes its rows into entities and merges entities
-//! back into rows, side by side.
+//! [`save`] (a Book into one, returning the new database).
+//! [`balance_cache_mismatches`] checks Money's cached account balances
+//! without changing anything. Each Money table has one part, which decodes
+//! its rows into entities and merges entities back into rows, side by side.
+//!
+//! Table and column meanings were recovered by reverse engineering Money
+//! 2005 files (see `docs/FORMAT.md`). Key rules:
+//!
+//! * `TRN` holds every transaction line. `grftt` is a bit set:
+//!   `0x02/0x04` transfer, `0x10` investment, `0x20` split parent (holds the
+//!   total), `0x40` split child, `0x200000` scheduled-bill template.
+//! * Split children are attached to their parent through `TRN_SPLIT`, and are
+//!   not counted again in balances.
+//! * Templates (`frq != -1`) and lines without an account are not posted.
+//! * Account balance = `ACCT.amtOpen` + Σ posted top-level `TRN.amt`.
 //!
 //! Saving applies the book on top of the Money file it came from (or a later
 //! version of it): every row of an entity MoneyRebuilt models is rebuilt from
@@ -37,6 +49,7 @@ mod scheduled;
 mod securities;
 mod transactions;
 
+pub use accounts::balance_cache_mismatches;
 use rows::Rows;
 
 #[derive(Debug, thiserror::Error)]

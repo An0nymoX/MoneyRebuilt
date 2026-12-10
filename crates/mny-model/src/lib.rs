@@ -1,15 +1,6 @@
-//! Personal-finance domain model, loaded from a Money (.mny) database.
-//!
-//! Table/field semantics were recovered by reverse engineering Money 2005
-//! files (see `docs/FORMAT.md`). Key rules:
-//!
-//! * `TRN` holds every transaction line. `grftt` is a bit set:
-//!   `0x02/0x04` transfer, `0x10` investment, `0x20` split parent (holds the
-//!   total), `0x40` split child, `0x200000` scheduled-bill template.
-//! * Split children are attached to their parent through `TRN_SPLIT`, and are
-//!   not counted again in balances.
-//! * Templates (`frq != -1`) and lines without an account are not posted.
-//! * Account balance = `ACCT.amtOpen` + Σ posted top-level `TRN.amt`.
+//! Personal-finance domain model. A Book opens from and saves into a Money
+//! (.mny) file only through [`money::open`] and [`money::save`], and into
+//! MoneyRebuilt's own file through [`store`].
 
 mod amount;
 mod category_tree;
@@ -18,7 +9,6 @@ pub mod edit;
 pub mod exchange;
 pub mod forecast;
 pub mod loan;
-pub mod mnysave;
 pub mod money;
 pub mod net_worth;
 pub mod performance;
@@ -594,16 +584,6 @@ mod pair_map {
 }
 
 impl Book {
-    /// Opens and loads a `.mny` file.
-    pub fn open(path: impl AsRef<std::path::Path>, password: Option<&str>) -> Result<Book, LoadError> {
-        let db = mny_jet::Database::open(path, password)?;
-        money::open(&db)
-    }
-
-    pub fn from_database(db: &mny_jet::Database) -> Result<Book, LoadError> {
-        money::open(db)
-    }
-
     /// Re-sorts transactions and rebuilds lookup indexes; called after
     /// loading and after every edit.
     pub fn reindex(&mut self) {
