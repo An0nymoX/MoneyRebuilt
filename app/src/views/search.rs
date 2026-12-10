@@ -350,7 +350,8 @@ fn replace_bar(ui: &mut Ui, doc: &mut Doc, st: &mut SearchState, results: &[TxnI
                     }
                     Op::Status => {
                         forms::combo(ui, "replace_status", crate::i18n::t("New status"), status_label(Some(st.new_status)), 130.0, |ui| {
-                            for s in [Status::Uncleared, Status::Cleared, Status::Reconciled] {
+                            // Only finishing a Reconciliation marks a transaction Reconciled.
+                            for s in [Status::Uncleared, Status::Cleared] {
                                 ui.selectable_value(&mut st.new_status, s, status_label(Some(s)));
                             }
                         });

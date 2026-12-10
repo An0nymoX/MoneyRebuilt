@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{d, eur};
+use common::{d, eur, reconcile};
 use mny_model::edit::EditError;
 use mny_model::{AccountInput, AccountKind, Amount, Book, LineInput, Status, Target, TxnInput};
 
@@ -23,8 +23,9 @@ fn setup() -> (Book, i32, i32) {
 fn reconciled_purchase(b: &mut Book, chk: i32) -> i32 {
     let mut t = TxnInput::new(chk, d(2026, 1, 5), eur(-42));
     t.payee = "Carrefour".into();
-    t.status = Status::Reconciled;
-    b.add_transaction(&t).unwrap()
+    let id = b.add_transaction(&t).unwrap();
+    reconcile(b, &[id]);
+    id
 }
 
 #[test]
@@ -86,7 +87,7 @@ fn a_transfer_whose_mirror_leg_is_reconciled_is_protected() {
     t.target = Target::Transfer(sav);
     let id = b.add_transaction(&t).unwrap();
     let mirror = b.txn(id).unwrap().peer.unwrap();
-    b.set_status(mirror, Status::Reconciled).unwrap();
+    reconcile(&mut b, &[mirror]);
     assert_eq!(b.reconciled_legs(id), vec![mirror]);
 
     let mut more = b.input_for(id).unwrap();
@@ -122,7 +123,7 @@ fn a_split_whose_transfer_leg_is_reconciled_is_protected() {
     ];
     let id = b.add_transaction(&t).unwrap();
     let leg = b.txn(id).unwrap().splits[1].peer.unwrap();
-    b.set_status(leg, Status::Reconciled).unwrap();
+    reconcile(&mut b, &[leg]);
 
     let mut edit = b.input_for(id).unwrap();
     edit.lines[1].amount = eur(-120);
@@ -146,10 +147,6 @@ fn bulk_status_change_and_delete_skip_reconciled_ones_and_count_them() {
     assert_eq!((r.changed, r.reconciled), (1, 3));
     assert!(done.iter().all(|&id| b.txn(id).unwrap().status == Status::Reconciled));
 
-    // Already Reconciled and asked to stay so: nothing to skip.
-    let r = b.bulk_set_status(&done, Status::Reconciled).unwrap();
-    assert_eq!((r.changed, r.reconciled), (0, 0));
-
     let r = b.bulk_delete(&all).unwrap();
     assert_eq!((r.changed, r.reconciled), (1, 3));
     assert!(b.txn(open).is_none());
@@ -171,5 +168,36 @@ fn only_a_reconciled_transaction_can_be_unreconciled() {
     let (mut b, chk, _) = setup();
     let id = b.add_transaction(&TxnInput::new(chk, d(2026, 1, 5), eur(-42))).unwrap();
     assert!(matches!(b.unreconcile(id), Err(EditError::Invalid(_))));
+    assert_eq!(b.txn(id).unwrap().status, Status::Uncleared);
+}
+
+#[test]
+fn setting_the_status_to_reconciled_is_refused() {
+    let (mut b, chk, _) = setup();
+    let id = b.add_transaction(&TxnInput::new(chk, d(2026, 1, 5), eur(-42))).unwrap();
+    assert_eq!(b.set_status(id, Status::Reconciled), Err(EditError::NeedsReconciliation));
+    assert_eq!(b.txn(id).unwrap().status, Status::Uncleared);
+}
+
+#[test]
+fn adding_or_editing_a_transaction_as_reconciled_is_refused() {
+    let (mut b, chk, _) = setup();
+    let mut t = TxnInput::new(chk, d(2026, 1, 5), eur(-42));
+    t.status = Status::Reconciled;
+    assert_eq!(b.add_transaction(&t), Err(EditError::NeedsReconciliation));
+    assert!(b.transactions().is_empty());
+
+    t.status = Status::Cleared;
+    let id = b.add_transaction(&t).unwrap();
+    t.status = Status::Reconciled;
+    assert_eq!(b.update_transaction(id, &t), Err(EditError::NeedsReconciliation));
+    assert_eq!(b.txn(id).unwrap().status, Status::Cleared);
+}
+
+#[test]
+fn bulk_status_change_to_reconciled_is_refused() {
+    let (mut b, chk, _) = setup();
+    let id = b.add_transaction(&TxnInput::new(chk, d(2026, 1, 5), eur(-42))).unwrap();
+    assert_eq!(b.bulk_set_status(&[id], Status::Reconciled), Err(EditError::NeedsReconciliation));
     assert_eq!(b.txn(id).unwrap().status, Status::Uncleared);
 }

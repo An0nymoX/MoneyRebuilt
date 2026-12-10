@@ -287,7 +287,11 @@ impl Book {
             input.payee = i.payee.clone();
             input.memo = i.memo.clone();
             input.number = i.number.clone();
-            input.status = i.status.unwrap_or(Status::Cleared);
+            // Only finishing a Reconciliation marks a transaction Reconciled.
+            input.status = match i.status {
+                Some(Status::Uncleared) => Status::Uncleared,
+                _ => Status::Cleared,
+            };
             if i.splits.is_empty() {
                 input.target = r.target.clone();
             } else {
