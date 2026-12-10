@@ -121,7 +121,7 @@ fn cross_currency_transfer_needs_rate_or_amount() {
     t.transfer_amount = Some(Amount::from_units(108));
     b.add_transaction(&t).unwrap();
     assert_eq!(b.balance(us), Amount::from_units(108));
-    b.rates.insert((1, 2), (d(2026, 1, 1), 1.10));
+    b.set_rate(1, 2, d(2026, 1, 1), 1.10).unwrap();
     t.transfer_amount = None;
     b.add_transaction(&t).unwrap();
     assert_eq!(b.balance(us), Amount::from_units(218));
@@ -403,4 +403,76 @@ fn frequency_labels_name_the_unit_and_the_multiplier() {
     assert_eq!(label(4, 1.0), "Quarterly");
     assert_eq!(label(5, 2.0), "Every 2 years");
     assert_eq!(label(2, 3.0), "Every 3 × weekly");
+}
+
+#[test]
+fn an_exchange_rate_is_set_between_two_known_currencies() {
+    let mut b = Book::new_empty(0x040C);
+    b.set_rate(2, 1, d(2026, 1, 1), 0.9).unwrap();
+    b.set_rate(2, 1, d(2026, 2, 1), 0.92).unwrap();
+    assert_eq!(b.rates().get(&(2, 1)), Some(&(d(2026, 2, 1), 0.92)), "the newer rate replaces the older one");
+    assert!(matches!(b.set_rate(2, 99, d(2026, 1, 1), 0.9), Err(EditError::Invalid(_))));
+    assert!(matches!(b.set_rate(2, 2, d(2026, 1, 1), 1.0), Err(EditError::Invalid(_))));
+    assert!(matches!(b.set_rate(2, 1, d(2026, 1, 1), 0.0), Err(EditError::Invalid(_))));
+    assert!(matches!(b.set_rate(2, 1, d(2026, 1, 1), f64::NAN), Err(EditError::Invalid(_))));
+    assert_eq!(b.rates().len(), 1);
+}
+
+#[test]
+fn an_investment_account_becomes_a_watch_list_and_back() {
+    let (mut b, chk, _) = setup();
+    let pea = b.add_account(&AccountInput::new("PEA", AccountKind::Investment)).unwrap();
+    b.set_watch_list(pea, true).unwrap();
+    assert!(b.account(pea).unwrap().is_watch_list());
+    b.set_watch_list(pea, false).unwrap();
+    assert!(!b.account(pea).unwrap().is_watch_list());
+    // Only an investment account follows securities.
+    assert!(matches!(b.set_watch_list(chk, true), Err(EditError::Invalid(_))));
+    assert!(matches!(b.set_watch_list(9_999, true), Err(EditError::UnknownAccount)));
+}
+
+#[test]
+fn a_category_is_marked_tax_related() {
+    let mut b = Book::new_empty(0x040C);
+    let food = cat(&b, "Alimentation");
+    b.set_category_tax_related(food, true).unwrap();
+    assert!(b.category(food).unwrap().tax_related);
+    b.set_category_tax_related(food, false).unwrap();
+    assert!(!b.category(food).unwrap().tax_related);
+    assert!(matches!(b.set_category_tax_related(9_999, true), Err(EditError::UnknownCategory)));
+}
+
+#[test]
+fn a_budget_gets_its_dates_and_a_different_amount_for_one_month() {
+    let mut b = Book::new_empty(0x040C);
+    let bid = b.add_budget("Mon budget", None).unwrap();
+    let food = cat(&b, "Alimentation");
+    let salary = cat(&b, "Salaires");
+    b.set_budget_item(bid, food, eur(300), Frequency::MONTHLY).unwrap();
+    b.set_budget_item(bid, salary, eur(2_000), Frequency::MONTHLY).unwrap();
+
+    b.set_budget_period(bid, Some(d(2026, 1, 1)), Some(d(2026, 12, 31))).unwrap();
+    // December costs more; the salary has a bonus. Amounts are positive,
+    // signed by the category's kind as for the budget line.
+    b.set_budget_month(bid, food, 12, Some(eur(450))).unwrap();
+    b.set_budget_month(bid, salary, 12, Some(eur(3_000))).unwrap();
+
+    let budget = b.budget_by_id(bid).unwrap();
+    assert_eq!((budget.start, budget.end), (Some(d(2026, 1, 1)), Some(d(2026, 12, 31))));
+    let item = |c| budget.items.iter().find(|i| i.category == Some(c)).unwrap();
+    assert_eq!(item(food).for_month(12), eur(-450));
+    assert_eq!(item(food).for_month(11), eur(-300));
+    assert_eq!(item(salary).for_month(12), eur(3_000));
+
+    // Back to the line's amount.
+    b.set_budget_month(bid, food, 12, None).unwrap();
+    let food_item = b.budget_by_id(bid).unwrap().items.iter().find(|i| i.category == Some(food)).unwrap().clone();
+    assert_eq!(food_item.for_month(12), eur(-300));
+
+    assert!(matches!(b.set_budget_period(bid, Some(d(2026, 12, 31)), Some(d(2026, 1, 1))), Err(EditError::Invalid(_))));
+    assert!(matches!(b.set_budget_month(bid, food, 13, Some(eur(1))), Err(EditError::Invalid(_))));
+    assert!(matches!(b.set_budget_month(bid, food, 0, Some(eur(1))), Err(EditError::Invalid(_))));
+    let rent = cat(&b, "Logement : Loyer");
+    assert!(matches!(b.set_budget_month(bid, rent, 1, Some(eur(1))), Err(EditError::Invalid(_))), "no budget line for rent");
+    assert!(matches!(b.set_budget_period(9_999, None, None), Err(EditError::UnknownBudget)));
 }

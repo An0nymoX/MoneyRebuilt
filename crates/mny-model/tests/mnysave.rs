@@ -5,7 +5,7 @@ mod common;
 
 use common::{cat, d, eur, sample_db};
 use mny_model::money::{self, MnySaveError};
-use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, LineInput, ScheduleEnd, ScheduleInput, Target, TxnInput};
+use mny_model::{AccountInput, AccountKind, Amount, Book, Frequency, LineInput, ScheduleEnd, ScheduleInput, Target, TxnInput, store};
 
 /// Money's handle counters, as (object type, next id).
 fn counters(db: &mny_jet::Database) -> Vec<(i32, i32)> {
@@ -194,18 +194,15 @@ fn every_edited_field_is_saved_and_read_back() {
         })
         .unwrap();
 
-    // Tax-related (no edit for it yet).
+    // Tax-related.
     let food = cat(&book, "Alimentation");
-    book.categories.iter_mut().find(|c| c.id == food).unwrap().tax_related = true;
+    book.set_category_tax_related(food, true).unwrap();
 
-    // A budget's per-month amounts and dates (no edit for them yet).
+    // A budget's per-month amounts and dates.
     let budget = book.default_budget().unwrap().id;
     book.set_budget_item(budget, food, eur(300), Frequency::MONTHLY).unwrap();
-    let b = book.budgets.iter_mut().find(|b| b.id == budget).unwrap();
-    b.start = Some(d(2004, 1, 1));
-    b.end = Some(d(2004, 12, 31));
-    let item = b.items.iter_mut().find(|i| i.category == Some(food)).unwrap();
-    item.monthly[11] = Some(eur(-450));
+    book.set_budget_period(budget, Some(d(2004, 1, 1)), Some(d(2004, 12, 31))).unwrap();
+    book.set_budget_month(budget, food, 12, Some(eur(450))).unwrap();
 
     // The save checks the whole book; the reopened book has every edit.
     let back = money::save(&db, &book).unwrap();
@@ -230,9 +227,11 @@ fn every_edited_field_is_saved_and_read_back() {
 #[ignore = "needs Money 2005 sample.mny"]
 fn a_field_the_save_loses_is_refused_by_name() {
     let db = sample_db();
-    let mut book = money::open(&db).unwrap();
     // The saver never writes currencies: a changed name cannot survive.
-    book.currencies[0].name = "Monnaie inventée".into();
+    // Nothing edits a currency, so the change is made in a native file.
+    let mut file: serde_json::Value = serde_json::from_slice(&store::to_bytes(&money::open(&db).unwrap(), None).unwrap()).unwrap();
+    file["book"]["currencies"][0]["name"] = "Monnaie inventée".into();
+    let book = store::from_bytes(&serde_json::to_vec(&file).unwrap(), None).unwrap();
     let Err(MnySaveError::Mismatch(msg)) = money::save(&db, &book) else { panic!("the save must be refused") };
     assert!(msg.contains("currenc"), "names the entity: {msg}");
     assert!(msg.contains("name"), "names the field: {msg}");

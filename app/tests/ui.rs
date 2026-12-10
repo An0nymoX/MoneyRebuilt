@@ -867,7 +867,7 @@ fn register_rows(h: &Harness<'_, MoneyApp>, payees: &[&str]) -> Vec<Vec<String>>
 fn an_older_transaction_entered_while_the_register_is_open_lands_on_its_own_row() {
     let dir = temp_dir("older");
     let mut b = two_accounts();
-    let chk = b.accounts[0].id;
+    let chk = b.accounts()[0].id;
     let today = chrono::Local::now().date_naive();
     for (payee, days, units) in [("Alpha", 10, -100), ("Bravo", 5, -50)] {
         let mut t = TxnInput::new(chk, today - chrono::Duration::days(days), Amount::from_units(units));

@@ -14,7 +14,7 @@ use super::rows::{
     date, id, int, keep_order, money, put, put_date, put_f64, put_id, put_int, put_money, put_text, read_table, stamp_new, text, touch,
 };
 use super::{LoadError, MnySaveError, Tables};
-use crate::{Amount, Book, Scheduled, Split, Trade, Transaction};
+use crate::{Amount, Book, Parts, Scheduled, Split, Trade, Transaction};
 
 /// `TRN.grftt`, a bit set of the row's kind. The model keeps none of it: the
 /// bits MoneyRebuilt manages are derived from its facts on save, the others
@@ -34,11 +34,11 @@ mod grftt {
 
 // ---- reading ------------------------------------------------------------------
 
-/// Decodes the posted transactions into `book.transactions` (by date), counts
-/// the rows it could not place in `book.skipped`, and returns the Templates of
-/// Scheduled transactions by their `TRN` handle. Needs `book.accounts`.
-pub(super) fn read(db: &Database, book: &mut Book) -> Result<HashMap<i32, Transaction>, LoadError> {
-    let known_accounts: std::collections::HashSet<i32> = book.accounts.iter().map(|a| a.id).collect();
+/// Decodes the posted transactions into `parts.transactions` (by date), counts
+/// the rows it could not place in `parts.skipped`, and returns the Templates of
+/// Scheduled transactions by their `TRN` handle. Needs `parts.accounts`.
+pub(super) fn read(db: &Database, parts: &mut Parts) -> Result<HashMap<i32, Transaction>, LoadError> {
+    let known_accounts: std::collections::HashSet<i32> = parts.accounts.iter().map(|a| a.id).collect();
 
     // Split structure: parent -> [(order, child)].
     let mut children_of: HashMap<i32, Vec<(i32, i32)>> = HashMap::new();
@@ -138,8 +138,8 @@ pub(super) fn read(db: &Database, book: &mut Book) -> Result<HashMap<i32, Transa
     }
     link_transfers(&mut posted, &read_table(db, "TRN_XFER")?);
     posted.sort_by_key(|t| (t.date, t.id));
-    book.transactions = posted;
-    book.skipped = skipped;
+    parts.transactions = posted;
+    parts.skipped = skipped;
     Ok(templates)
 }
 

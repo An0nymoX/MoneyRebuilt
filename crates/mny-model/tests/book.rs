@@ -19,6 +19,21 @@ fn rent(acct: i32) -> ScheduleInput {
 }
 
 #[test]
+fn a_transaction_dated_before_every_other_keeps_every_lookup_by_id_right() {
+    let (mut b, chk) = setup();
+    let jan = b.add_transaction(&TxnInput::new(chk, d(2026, 1, 10), eur(-10))).unwrap();
+    let feb = b.add_transaction(&TxnInput::new(chk, d(2026, 2, 10), eur(-20))).unwrap();
+
+    let older = b.add_transaction(&TxnInput::new(chk, d(2025, 12, 1), eur(-30))).unwrap();
+
+    let order: Vec<_> = b.transactions().iter().map(|t| t.id).collect();
+    assert_eq!(order, vec![older, jan, feb], "sorted by date");
+    assert_eq!(b.txn(older).unwrap().amount, eur(-30));
+    assert_eq!(b.txn(jan).unwrap().amount, eur(-10));
+    assert_eq!(b.txn(feb).unwrap().amount, eur(-20));
+}
+
+#[test]
 fn scheduled_transaction_is_found_by_id() {
     let (mut b, chk) = setup();
     assert!(b.scheduled_by_id(1).is_none());

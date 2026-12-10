@@ -544,29 +544,33 @@ pub struct FileInfo {
 }
 
 /// Everything loaded from one file, with lookup indexes.
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, Default)]
+///
+/// Outside the model a Book changes only through its edits, which keep the
+/// indexes and the order of transactions right. The file formats build one
+/// with [`Book::from_parts`], which re-indexes. Its serialized shape (the
+/// native file) is the one [`Parts`] reads back.
+#[derive(Debug, serde::Serialize, Clone, Default)]
 pub struct Book {
-    pub info: FileInfo,
-    pub accounts: Vec<Account>,
-    pub categories: Vec<Category>,
-    pub payees: Vec<Payee>,
-    pub currencies: Vec<Currency>,
+    pub(crate) info: FileInfo,
+    pub(crate) accounts: Vec<Account>,
+    pub(crate) categories: Vec<Category>,
+    pub(crate) payees: Vec<Payee>,
+    pub(crate) currencies: Vec<Currency>,
     /// Posted, top-level transactions sorted by (date, id).
-    pub transactions: Vec<Transaction>,
-    pub scheduled: Vec<Scheduled>,
-    pub budgets: Vec<Budget>,
-    pub securities: Vec<Security>,
+    pub(crate) transactions: Vec<Transaction>,
+    pub(crate) scheduled: Vec<Scheduled>,
+    pub(crate) budgets: Vec<Budget>,
+    pub(crate) securities: Vec<Security>,
     /// Price history per security, sorted by date.
-    pub prices: HashMap<SecurityId, Vec<(NaiveDate, f64)>>,
+    pub(crate) prices: HashMap<SecurityId, Vec<(NaiveDate, f64)>>,
     /// Exchange rates: (from, to) -> (date, rate) meaning 1 `from` = rate `to`.
-    #[serde(with = "pair_map")]
-    pub rates: HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)>,
+    #[serde(serialize_with = "pair_map::serialize")]
+    pub(crate) rates: HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)>,
     /// Next identifier for transactions, split lines and templates.
-    #[serde(default)]
-    pub next_txn_id: TxnId,
+    pub(crate) next_txn_id: TxnId,
     /// Lines skipped while loading (orphans, unknown accounts).
     #[serde(skip)]
-    pub skipped: usize,
+    pub(crate) skipped: usize,
 
     #[serde(skip)]
     acct_idx: HashMap<AccountId, usize>,
@@ -578,6 +582,31 @@ pub struct Book {
     crnc_idx: HashMap<CurrencyId, usize>,
     #[serde(skip)]
     txn_idx: HashMap<TxnId, usize>,
+}
+
+/// What a Book is made of, without its indexes: what the file formats fill
+/// in before [`Book::from_parts`] builds the Book. Reads the native file's
+/// shape, which [`Book`] writes.
+#[derive(Debug, serde::Deserialize, Default)]
+pub(crate) struct Parts {
+    pub(crate) info: FileInfo,
+    pub(crate) accounts: Vec<Account>,
+    pub(crate) categories: Vec<Category>,
+    pub(crate) payees: Vec<Payee>,
+    pub(crate) currencies: Vec<Currency>,
+    /// Posted, top-level transactions, in any order.
+    pub(crate) transactions: Vec<Transaction>,
+    pub(crate) scheduled: Vec<Scheduled>,
+    pub(crate) budgets: Vec<Budget>,
+    pub(crate) securities: Vec<Security>,
+    pub(crate) prices: HashMap<SecurityId, Vec<(NaiveDate, f64)>>,
+    #[serde(deserialize_with = "pair_map::deserialize")]
+    pub(crate) rates: HashMap<(CurrencyId, CurrencyId), (NaiveDate, f64)>,
+    /// At least this; raised past every transaction id in use.
+    #[serde(default)]
+    pub(crate) next_txn_id: TxnId,
+    #[serde(skip)]
+    pub(crate) skipped: usize,
 }
 
 /// Serialises a map with tuple keys as a list (JSON keys must be strings).
@@ -603,9 +632,68 @@ mod pair_map {
 }
 
 impl Book {
-    /// Re-sorts transactions and rebuilds lookup indexes; called after
-    /// loading and after every edit.
-    pub fn reindex(&mut self) {
+    /// Builds a Book from its parts: sorts the transactions (by date, then
+    /// id) and builds the indexes.
+    pub(crate) fn from_parts(p: Parts) -> Book {
+        let Parts {
+            info,
+            accounts,
+            categories,
+            payees,
+            currencies,
+            transactions,
+            scheduled,
+            budgets,
+            securities,
+            prices,
+            rates,
+            next_txn_id,
+            skipped,
+        } = p;
+        let mut book = Book {
+            info,
+            accounts,
+            categories,
+            payees,
+            currencies,
+            transactions,
+            scheduled,
+            budgets,
+            securities,
+            prices,
+            rates,
+            next_txn_id,
+            skipped,
+            ..Book::default()
+        };
+        book.reindex();
+        book
+    }
+
+    /// The parts of this Book, to change and build another from.
+    pub(crate) fn into_parts(self) -> Parts {
+        let Book {
+            info,
+            accounts,
+            categories,
+            payees,
+            currencies,
+            transactions,
+            scheduled,
+            budgets,
+            securities,
+            prices,
+            rates,
+            next_txn_id,
+            skipped,
+            ..
+        } = self;
+        Parts { info, accounts, categories, payees, currencies, transactions, scheduled, budgets, securities, prices, rates, next_txn_id, skipped }
+    }
+
+    /// Re-sorts transactions and rebuilds lookup indexes; called by
+    /// [`Book::from_parts`] and after every edit.
+    pub(crate) fn reindex(&mut self) {
         self.transactions.sort_by_key(|t| (t.date, t.id));
         self.acct_idx = self.accounts.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
         self.cat_idx = self.categories.iter().enumerate().map(|(i, c)| (c.id, i)).collect();

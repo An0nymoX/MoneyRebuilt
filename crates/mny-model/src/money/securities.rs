@@ -7,13 +7,13 @@ use mny_jet::{Database, Value};
 
 use super::LoadError;
 use super::rows::{Rows, date, id, keep_order, ole, put, put_f64, put_text, read_table, stamp_new, text, touch};
-use crate::{Book, Security};
+use crate::{Book, Parts, Security};
 
 // ---- reading ------------------------------------------------------------------
 
-/// Reads the securities and their price history (sorted by date) into `book`.
-pub(super) fn read(db: &Database, book: &mut Book) -> Result<(), LoadError> {
-    book.securities = read_table(db, "SEC")?
+/// Reads the securities and their price history (sorted by date) into `parts`.
+pub(super) fn read(db: &Database, parts: &mut Parts) -> Result<(), LoadError> {
+    parts.securities = read_table(db, "SEC")?
         .iter()
         .filter_map(|r| Some(Security { id: id(r.get("hsec"))?, name: text(r.get("szFull")), symbol: text(r.get("szSymbol")) }))
         .collect();
@@ -21,9 +21,9 @@ pub(super) fn read(db: &Database, book: &mut Book) -> Result<(), LoadError> {
         let (Some(sec), Some(d), Some(p)) = (id(r.get("hsec")), date(r.get("dt")), r.get("dPrice").as_f64()) else {
             continue;
         };
-        book.prices.entry(sec).or_default().push((d, p));
+        parts.prices.entry(sec).or_default().push((d, p));
     }
-    for v in book.prices.values_mut() {
+    for v in parts.prices.values_mut() {
         v.sort_by_key(|(d, _)| *d);
     }
     Ok(())

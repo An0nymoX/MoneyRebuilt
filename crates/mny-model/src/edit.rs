@@ -582,6 +582,17 @@ impl Book {
         Ok(())
     }
 
+    /// Makes an investment account a watch list (it follows securities
+    /// without holding them, and counts nothing in Net worth), or not.
+    pub fn set_watch_list(&mut self, id: AccountId, watch_list: bool) -> EditResult<()> {
+        let i = *self.acct_idx.get(&id).ok_or(EditError::UnknownAccount)?;
+        if self.accounts[i].kind != AccountKind::Investment {
+            return invalid("only an investment account can be a watch list");
+        }
+        self.accounts[i].watch_list = watch_list;
+        Ok(())
+    }
+
     /// Deletes an account that nothing refers to.
     pub fn delete_account(&mut self, id: AccountId) -> EditResult<()> {
         self.ensure_account(id)?;
@@ -645,6 +656,12 @@ impl Book {
     pub fn set_category_hidden(&mut self, id: CategoryId, hidden: bool) -> EditResult<()> {
         let i = *self.cat_idx.get(&id).ok_or(EditError::UnknownCategory)?;
         self.categories[i].hidden = hidden;
+        Ok(())
+    }
+
+    pub fn set_category_tax_related(&mut self, id: CategoryId, tax_related: bool) -> EditResult<()> {
+        let i = *self.cat_idx.get(&id).ok_or(EditError::UnknownCategory)?;
+        self.categories[i].tax_related = tax_related;
         Ok(())
     }
 
@@ -962,9 +979,59 @@ impl Book {
         Ok(())
     }
 
+    /// Sets the dates a budget covers (either may be open).
+    pub fn set_budget_period(&mut self, id: i32, start: Option<NaiveDate>, end: Option<NaiveDate>) -> EditResult<()> {
+        if let (Some(s), Some(e)) = (start, end)
+            && e < s
+        {
+            return invalid("a budget cannot end before it starts");
+        }
+        let b = self.budget_mut(id)?;
+        b.start = start;
+        b.end = end;
+        b.modified = Some(chrono::Local::now().date_naive());
+        Ok(())
+    }
+
+    /// Gives a category's budget line a different amount for one calendar
+    /// `month` (1..=12), or (`None`) goes back to the line's amount. Like
+    /// [`Book::set_budget_item`], `amount` is positive.
+    pub fn set_budget_month(&mut self, budget: i32, category: CategoryId, month: u32, amount: Option<Amount>) -> EditResult<()> {
+        if !(1..=12).contains(&month) {
+            return invalid("a month is between 1 and 12");
+        }
+        let kind = self.category(category).ok_or(EditError::UnknownCategory)?.kind;
+        let signed = amount.map(|a| if kind == CategoryKind::Expense { -a.abs() } else { a.abs() });
+        let b = self.budget_mut(budget)?;
+        let Some(item) = b.items.iter_mut().find(|i| i.category == Some(category)) else {
+            return invalid("this category has no budget line");
+        };
+        item.monthly[month as usize - 1] = signed;
+        b.modified = Some(chrono::Local::now().date_naive());
+        Ok(())
+    }
+
     pub fn remove_budget_item(&mut self, budget: i32, category: CategoryId) -> EditResult<()> {
         let b = self.budget_mut(budget)?;
         b.items.retain(|i| i.category != Some(category));
+        Ok(())
+    }
+
+    // ---- exchange rates --------------------------------------------------
+
+    /// Sets the exchange rate between two currencies as of `date`: 1 `from`
+    /// = `rate` `to`. The Book keeps one rate per pair, so this replaces it.
+    pub fn set_rate(&mut self, from: CurrencyId, to: CurrencyId, date: NaiveDate, rate: f64) -> EditResult<()> {
+        if self.currency(from).is_none() || self.currency(to).is_none() {
+            return invalid("unknown currency");
+        }
+        if from == to {
+            return invalid("a rate needs two different currencies");
+        }
+        if !(rate.is_finite() && rate > 0.0) {
+            return invalid("a rate must be positive");
+        }
+        self.rates.insert((from, to), (date, rate));
         Ok(())
     }
 

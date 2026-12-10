@@ -15,10 +15,10 @@ fn main() {
         })
         .unwrap_or((2004, 7));
     let budget = match args.next().and_then(|s| s.parse::<i32>().ok()) {
-        Some(id) => book.budgets.iter().find(|b| b.id == id).expect("budget id"),
+        Some(id) => book.budgets().iter().find(|b| b.id == id).expect("budget id"),
         None => book.default_budget().expect("a budget"),
     };
-    println!("budgets: {:?}", book.budgets.iter().map(|b| (b.id, b.items.len(), b.modified)).collect::<Vec<_>>());
+    println!("budgets: {:?}", book.budgets().iter().map(|b| (b.id, b.items.len(), b.modified)).collect::<Vec<_>>());
     println!("using budget {} for {y}-{m:02}", budget.id);
     let r = budget_report(&book, budget, Period::month(y, m), &AccountFilter::default());
     for l in &r.lines {

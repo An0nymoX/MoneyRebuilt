@@ -13,8 +13,8 @@ fn main() {
     let t0 = Instant::now();
     let db = mny_jet::Database::open(&a[1], pw.as_deref()).expect("open");
     let mut book = mny_model::money::open(&db).expect("load");
-    println!("opened in {:?}: {} transactions", t0.elapsed(), book.transactions.len());
-    let acct = book.accounts.iter().find(|x| x.kind == mny_model::AccountKind::Bank).expect("a bank account").id;
+    println!("opened in {:?}: {} transactions", t0.elapsed(), book.transactions().len());
+    let acct = book.accounts().iter().find(|x| x.kind == mny_model::AccountKind::Bank).expect("a bank account").id;
     let mut t = TxnInput::new(acct, chrono::Local::now().date_naive(), Amount::from_units(-10));
     t.payee = "MoneyRebuilt".into();
     book.add_transaction(&t).expect("add");

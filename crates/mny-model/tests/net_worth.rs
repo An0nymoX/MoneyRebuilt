@@ -66,14 +66,14 @@ fn investments_count_positions_and_cash_watch_lists_nothing_and_foreign_accounts
 
     // A watch list following the same security counts nothing.
     let watch = b.add_account(&AccountInput::new("À suivre", AccountKind::Investment)).unwrap();
-    b.accounts.iter_mut().find(|a| a.id == watch).unwrap().watch_list = true;
+    b.set_watch_list(watch, true).unwrap();
 
     // A savings account in dollars, at 1 USD = 0.9 EUR.
     let mut usd = AccountInput::new("Savings", AccountKind::Bank);
     usd.currency = Some(2);
     usd.opening_balance = eur(1_000);
     b.add_account(&usd).unwrap();
-    b.rates.insert((2, 1), (d(2026, 1, 1), 0.9));
+    b.set_rate(2, 1, d(2026, 1, 1), 0.9).unwrap();
 
     let jan = b.net_worth(d(2026, 1, 31));
     // Bank 4 000 + dollars 900; card -300; PEA 10 x 60 + 500 cash.
@@ -112,7 +112,7 @@ fn the_report_gives_net_worth_at_each_month_end() {
     usd.currency = Some(2);
     usd.opening_balance = eur(1_000);
     let usd = b.add_account(&usd).unwrap();
-    b.rates.insert((2, 1), (d(2026, 1, 1), 0.9));
+    b.set_rate(2, 1, d(2026, 1, 1), 0.9).unwrap();
     spend(&mut b, chk, d(2026, 1, 15), eur(-100));
     spend(&mut b, usd, d(2026, 2, 15), eur(-100));
     spend(&mut b, chk, d(2026, 3, 15), eur(-100));

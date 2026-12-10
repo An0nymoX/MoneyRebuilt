@@ -20,5 +20,5 @@ fn main() {
         eprintln!("cannot write {output}: {e}");
         std::process::exit(1);
     });
-    println!("{} accounts, {} transactions → {output}", book.accounts.len(), book.transactions.len());
+    println!("{} accounts, {} transactions → {output}", book.accounts().len(), book.transactions().len());
 }
