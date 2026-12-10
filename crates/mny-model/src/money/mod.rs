@@ -78,9 +78,9 @@ pub fn open(db: &Database) -> Result<Book, LoadError> {
 
     book.accounts = accounts::read(db)?;
 
-    load::load_categories(db, &mut book)?;
+    book.categories = categories::read(db)?;
 
-    load::load_payees(db, &mut book)?;
+    book.payees = payees::read(db)?;
 
     load::load_securities(db, &mut book)?;
 
@@ -150,9 +150,9 @@ pub fn save(db: &Database, book: &Book) -> Result<Database, MnySaveError> {
 
     accounts::write(&mut t.acct, &mut t.xacct, &base, &book);
 
-    mnysave::write_payees(&mut t, &book);
+    payees::write(&mut t.pay, &mut t.xpay, &book);
 
-    mnysave::write_categories(&mut t, &book)?;
+    categories::write(&mut t.cat, &book)?;
 
     mnysave::write_securities(&mut t, &book);
 

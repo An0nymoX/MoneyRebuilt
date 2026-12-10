@@ -7,13 +7,12 @@ use chrono::NaiveDate;
 use mny_jet::{Database, Value};
 
 use crate::load::check_number;
+use crate::money::Tables;
 use crate::money::codes;
 use crate::money::ids::known;
 use crate::money::rows::{
-    Rows, date, id, int, keep_order, mirror, money, ole, put, put_bool, put_date, put_f64, put_id, put_int, put_money, put_text, stamp_new, text,
-    touch,
+    Rows, date, id, int, keep_order, money, ole, put, put_bool, put_date, put_f64, put_id, put_int, put_money, put_text, stamp_new, text, touch,
 };
-use crate::money::{Tables, invalid};
 use crate::*;
 
 pub use crate::money::MnySaveError;
@@ -32,61 +31,6 @@ fn never() -> NaiveDate {
 /// `szId`: a kind character and the number right-aligned on 12 characters.
 fn check_number_raw(n: &str) -> String {
     format!("0{:>12}", n.trim())
-}
-
-pub(crate) fn write_payees(t: &mut Tables, book: &Book) {
-    let tp = &t.pay;
-    let by_id: HashMap<i32, &Vec<Value>> = tp.original.iter().filter_map(|r| Some((id(tp.get(r, "hpay"))?, r))).collect();
-    let before: HashSet<i32> = by_id.keys().copied().collect();
-    let mut rows = Vec::new();
-    for p in &book.payees {
-        let original = by_id.get(&p.id).map(|r| (*r).clone());
-        let mut row = original.clone().unwrap_or_else(|| tp.template(|_| true));
-        if original.is_none() {
-            put(tp, &mut row, "hpay", Value::Long(p.id));
-            stamp_new(tp, &mut row);
-        }
-        put_text(tp, &mut row, "szFull", &p.name);
-        put_bool(tp, &mut row, "fHidden", p.hidden);
-        if let Some(o) = &original {
-            touch(tp, o, &mut row);
-        }
-        rows.push(row);
-    }
-    keep_order(tp, &mut rows, "hpay");
-    t.pay.rows = rows;
-    let ids: HashSet<i32> = book.payees.iter().map(|p| p.id).collect();
-    mirror(&mut t.xpay, "hpay", &ids, &before);
-}
-
-pub(crate) fn write_categories(t: &mut Tables, book: &Book) -> Result<(), MnySaveError> {
-    let tc = &t.cat;
-    let by_id: HashMap<i32, &Vec<Value>> = tc.original.iter().filter_map(|r| Some((id(tc.get(r, "hcat"))?, r))).collect();
-    let mut rows = Vec::new();
-    for c in &book.categories {
-        let original = by_id.get(&c.id).map(|r| (*r).clone());
-        if original.is_none() && c.level == 0 {
-            return invalid("new top-level income/expense roots cannot be saved to Money");
-        }
-        let mut row = original.clone().unwrap_or_else(|| tc.template(|r| tc.get(r, "nLevel").as_i32() == Some(c.level)));
-        if original.is_none() {
-            put(tc, &mut row, "hcat", Value::Long(c.id));
-            put(tc, &mut row, "szAls", Value::Null);
-            stamp_new(tc, &mut row);
-        }
-        put_text(tc, &mut row, "szFull", &c.name);
-        put_id(tc, &mut row, "hcatParent", c.parent);
-        put_int(tc, &mut row, "nLevel", c.level);
-        put_bool(tc, &mut row, "fHidden", c.hidden);
-        put_bool(tc, &mut row, "fTax", c.tax_related);
-        if let Some(o) = &original {
-            touch(tc, o, &mut row);
-        }
-        rows.push(row);
-    }
-    keep_order(tc, &mut rows, "hcat");
-    t.cat.rows = rows;
-    Ok(())
 }
 
 pub(crate) fn write_securities(t: &mut Tables, book: &Book) {
