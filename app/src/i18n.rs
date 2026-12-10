@@ -248,4 +248,15 @@ mod tests {
         assert_eq!(capture(&["Undo ", " (Ctrl+Z)"], "Undo new transaction (Ctrl+Z)"), Some(vec!["new transaction"]));
         assert_eq!(capture(&["Undo ", ""], "Redo x"), None);
     }
+
+    #[test]
+    fn reconciled_refusals_are_translated() {
+        // Shown capitalized, as `Doc::apply` does.
+        let d = fr();
+        for e in [mny_model::edit::EditError::Reconciled, mny_model::edit::EditError::NeedsReconciliation] {
+            let msg = e.to_string();
+            let shown = format!("{}{}", msg[..1].to_uppercase(), &msg[1..]);
+            assert!(d.exact.contains_key(shown.as_str()), "no French for {shown:?}");
+        }
+    }
 }

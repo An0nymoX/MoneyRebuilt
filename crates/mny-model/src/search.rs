@@ -218,8 +218,12 @@ impl Book {
     }
 
     /// Marks each entry (each leg on its own, as in the registers),
-    /// leaving Reconciled ones as they are.
+    /// leaving Reconciled ones as they are. None becomes Reconciled here:
+    /// only finishing a Reconciliation does that.
     pub fn bulk_set_status(&mut self, ids: &[TxnId], status: Status) -> EditResult<Bulk> {
+        if status == Status::Reconciled {
+            return Err(EditError::NeedsReconciliation);
+        }
         let mut r = Bulk::default();
         for &id in ids {
             let t = self.txn_mut(id).ok_or(EditError::UnknownTransaction)?;
